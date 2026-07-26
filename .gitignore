@@ -1,6 +1,7 @@
 # Confidential source material and local review artifacts
 /document/
 /tmp/
+/.worktrees/
 
 # Environment files and credentials
 .env
