@@ -22,12 +22,31 @@ const requiredText = z.string().refine((value) => value.trim().length > 0, {
   message: 'must not be blank',
 });
 
-function nonNegativeInteger(name: string, defaultValue?: number) {
+// These caps retain normal tenant configurability while preventing durations
+// from effectively disabling verification or making JWKS dependencies hang.
+const MAX_TOKEN_AGE_SECONDS = 31_536_000;
+const MAX_CLOCK_TOLERANCE_SECONDS = 300;
+const MAX_JWKS_TIMEOUT_MS = 60_000;
+const MAX_JWKS_CACHE_MAX_AGE_MS = 86_400_000;
+const MAX_JWKS_COOLDOWN_MS = 300_000;
+
+interface DurationRule {
+  readonly minimum: number;
+  readonly maximum: number;
+  readonly defaultValue?: number;
+}
+
+function boundedInteger(name: string, rule: DurationRule) {
+  const defaultValue = rule.defaultValue;
   const schema = z
     .string()
     .regex(/^\d+$/, `${name} must be a non-negative integer`)
     .transform(Number)
-    .refine(Number.isSafeInteger, `${name} must be a safe integer`);
+    .refine(Number.isSafeInteger, `${name} must be a safe integer`)
+    .refine(
+      (value) => value >= rule.minimum && value <= rule.maximum,
+      `${name} must be between ${rule.minimum} and ${rule.maximum}`,
+    );
 
   return defaultValue === undefined
     ? schema
@@ -41,16 +60,29 @@ const configSchema = z.object({
   OIDC_AUDIENCE: requiredText,
   OIDC_JWKS_URI: requiredText,
   OIDC_ALLOWED_ALGORITHMS: requiredText,
-  OIDC_MAX_TOKEN_AGE_SECONDS: nonNegativeInteger('OIDC_MAX_TOKEN_AGE_SECONDS'),
-  OIDC_CLOCK_TOLERANCE_SECONDS: nonNegativeInteger(
-    'OIDC_CLOCK_TOLERANCE_SECONDS',
-  ),
-  OIDC_JWKS_TIMEOUT_MS: nonNegativeInteger('OIDC_JWKS_TIMEOUT_MS', 5000),
-  OIDC_JWKS_CACHE_MAX_AGE_MS: nonNegativeInteger(
-    'OIDC_JWKS_CACHE_MAX_AGE_MS',
-    600000,
-  ),
-  OIDC_JWKS_COOLDOWN_MS: nonNegativeInteger('OIDC_JWKS_COOLDOWN_MS', 30000),
+  OIDC_MAX_TOKEN_AGE_SECONDS: boundedInteger('OIDC_MAX_TOKEN_AGE_SECONDS', {
+    minimum: 1,
+    maximum: MAX_TOKEN_AGE_SECONDS,
+  }),
+  OIDC_CLOCK_TOLERANCE_SECONDS: boundedInteger('OIDC_CLOCK_TOLERANCE_SECONDS', {
+    minimum: 0,
+    maximum: MAX_CLOCK_TOLERANCE_SECONDS,
+  }),
+  OIDC_JWKS_TIMEOUT_MS: boundedInteger('OIDC_JWKS_TIMEOUT_MS', {
+    minimum: 1,
+    maximum: MAX_JWKS_TIMEOUT_MS,
+    defaultValue: 5000,
+  }),
+  OIDC_JWKS_CACHE_MAX_AGE_MS: boundedInteger('OIDC_JWKS_CACHE_MAX_AGE_MS', {
+    minimum: 1,
+    maximum: MAX_JWKS_CACHE_MAX_AGE_MS,
+    defaultValue: 600000,
+  }),
+  OIDC_JWKS_COOLDOWN_MS: boundedInteger('OIDC_JWKS_COOLDOWN_MS', {
+    minimum: 0,
+    maximum: MAX_JWKS_COOLDOWN_MS,
+    defaultValue: 30000,
+  }),
 });
 
 function isLoopbackHost(hostname: string): boolean {
@@ -64,6 +96,10 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 function parsePostgresUrl(value: string): string {
+  if (!value.startsWith('postgresql://')) {
+    throw new Error('DATABASE_URL must use the canonical postgresql:// form');
+  }
+
   let url: URL;
 
   try {
@@ -72,8 +108,14 @@ function parsePostgresUrl(value: string): string {
     throw new Error('DATABASE_URL must be a valid PostgreSQL URL');
   }
 
-  if (url.protocol !== 'postgresql:') {
-    throw new Error('DATABASE_URL must use the postgresql protocol');
+  if (
+    url.protocol !== 'postgresql:' ||
+    url.hostname.length === 0 ||
+    url.pathname.replace(/^\/+/, '').length === 0
+  ) {
+    throw new Error(
+      'DATABASE_URL must include a PostgreSQL host and database name',
+    );
   }
 
   return value;
@@ -99,10 +141,7 @@ function parseOidcUrl(
     );
   }
 
-  if (
-    name === 'OIDC_ISSUER' &&
-    (url.search.length > 0 || url.hash.length > 0)
-  ) {
+  if (name === 'OIDC_ISSUER' && (value.includes('?') || value.includes('#'))) {
     throw new Error('OIDC_ISSUER must not include a query or fragment');
   }
 
@@ -130,10 +169,6 @@ export function parseRuntimeConfig(
   input: Record<string, unknown>,
 ): RuntimeConfig {
   const raw = configSchema.parse(input);
-
-  if (raw.OIDC_MAX_TOKEN_AGE_SECONDS <= 0) {
-    throw new Error('OIDC_MAX_TOKEN_AGE_SECONDS must be positive');
-  }
 
   return {
     nodeEnv: raw.NODE_ENV,
