@@ -23,7 +23,7 @@ function testModule(verifier: OidcVerifier) {
       {
         provide: APP_GUARD,
         useFactory: (reflector: Reflector) =>
-          new OidcAuthGuard(reflector, verifier),
+          new OidcAuthGuard(reflector, verifier, { warn: () => undefined }),
         inject: [Reflector],
       },
     ],

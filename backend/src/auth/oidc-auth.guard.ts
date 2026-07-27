@@ -6,6 +6,7 @@ import {
   type ExecutionContext,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { randomUUID } from 'node:crypto';
 import { extractBearerToken } from './bearer-token.js';
 import type { AuthenticatedRequest, OidcVerifier } from './current-user.js';
 import {
@@ -15,6 +16,15 @@ import {
 import { IS_PUBLIC_ROUTE } from './public-route.js';
 
 export const OIDC_VERIFIER = Symbol('OIDC_VERIFIER');
+
+export interface AuthDependencyEvent {
+  readonly category: 'oidc_jwks_dependency_unavailable';
+  readonly correlationId: string;
+}
+
+export interface AuthDependencyLogger {
+  warn(event: AuthDependencyEvent): void;
+}
 
 const authenticationRequiredBody = {
   statusCode: HttpStatus.UNAUTHORIZED,
@@ -46,6 +56,7 @@ export class OidcAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly verifier: OidcVerifier,
+    private readonly dependencyLogger: AuthDependencyLogger,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -66,6 +77,12 @@ export class OidcAuthGuard implements CanActivate {
       return true;
     } catch (error) {
       if (error instanceof DependencyUnavailableError) {
+        const correlationId = randomUUID();
+        this.dependencyLogger.warn({
+          category: 'oidc_jwks_dependency_unavailable',
+          correlationId,
+        });
+        request.res?.setHeader('X-Correlation-Id', correlationId);
         throw new HttpException(
           dependencyUnavailableBody,
           HttpStatus.SERVICE_UNAVAILABLE,

@@ -8,26 +8,34 @@ import { OidcAuthGuard, OIDC_VERIFIER } from './oidc-auth.guard.js';
 import { JoseOidcVerifier } from './oidc-verifier.js';
 import {
   createTrustedRemoteJwks,
-  type AuthSecurityLogger,
   type TrustedKeyResolver,
 } from './remote-jwks.js';
+import type {
+  AuthDependencyEvent,
+  AuthDependencyLogger,
+} from './oidc-auth.guard.js';
 
 const TRUSTED_KEY_RESOLVER = Symbol('TRUSTED_KEY_RESOLVER');
+const AUTH_DEPENDENCY_LOGGER = Symbol('AUTH_DEPENDENCY_LOGGER');
 
-function createSecurityLogger(): AuthSecurityLogger {
+function createSecurityLogger(): AuthDependencyLogger {
   const logger = new Logger('OidcAuth');
   return {
-    warn: (category) => logger.warn(category),
+    warn: (event: AuthDependencyEvent) => logger.warn(event),
   };
 }
 
 @Module({
   providers: [
     {
+      provide: AUTH_DEPENDENCY_LOGGER,
+      useFactory: createSecurityLogger,
+    },
+    {
       provide: TRUSTED_KEY_RESOLVER,
       inject: [RUNTIME_CONFIG],
       useFactory: (config: RuntimeConfig): TrustedKeyResolver =>
-        createTrustedRemoteJwks(config, createSecurityLogger()),
+        createTrustedRemoteJwks(config),
     },
     {
       provide: OIDC_VERIFIER,
@@ -46,9 +54,12 @@ function createSecurityLogger(): AuthSecurityLogger {
     },
     {
       provide: APP_GUARD,
-      useFactory: (reflector: Reflector, verifier: JoseOidcVerifier) =>
-        new OidcAuthGuard(reflector, verifier),
-      inject: [Reflector, OIDC_VERIFIER],
+      useFactory: (
+        reflector: Reflector,
+        verifier: JoseOidcVerifier,
+        logger: AuthDependencyLogger,
+      ) => new OidcAuthGuard(reflector, verifier, logger),
+      inject: [Reflector, OIDC_VERIFIER, AUTH_DEPENDENCY_LOGGER],
     },
   ],
 })

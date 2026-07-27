@@ -31,6 +31,7 @@ export interface TestDatabaseExecutor {
     options: {
       readonly env?: Record<string, string | undefined>;
       readonly shell?: false;
+      readonly captureStdoutBytes?: number;
     },
   ): Promise<TestDatabaseCommandResult>;
 }

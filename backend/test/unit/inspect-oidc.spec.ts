@@ -242,6 +242,32 @@ describe('inspectOidc', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
+  it('does not follow discovery or JWKS redirects and reports empty failed observations', async () => {
+    const fetchFn = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            issuer,
+            keys: [{ kty: 'RSA', kid: 'redirected-secret' }],
+          }),
+          {
+            status: 302,
+            headers: { location: 'https://attacker.example.test/redirect' },
+          },
+        ),
+    ) as unknown as typeof globalThis.fetch;
+
+    const report = await inspectOidc(config, {}, { fetch: fetchFn });
+
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    for (const call of vi.mocked(fetchFn).mock.calls) {
+      expect(call[1]).toMatchObject({ redirect: 'manual' });
+    }
+    expect(report.discovery.issuerMatches).toBe(false);
+    expect(report.jwks).toEqual({ retrieval: 'failed', keys: [] });
+    expect(JSON.stringify(report)).not.toContain('redirected-secret');
+  });
+
   it('keeps failed discovery, malformed JWKS, and failed token verification non-sensitive', async () => {
     const report = await inspectOidc(
       config,

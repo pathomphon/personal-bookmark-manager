@@ -14,6 +14,25 @@ export interface OidcVerificationConfig {
   readonly clockToleranceSeconds: number;
 }
 
+const CREDENTIAL_ERROR_CODES = new Set([
+  'ERR_JWT_CLAIM_VALIDATION_FAILED',
+  'ERR_JWT_EXPIRED',
+  'ERR_JWT_INVALID',
+  'ERR_JWS_INVALID',
+  'ERR_JWS_SIGNATURE_VERIFICATION_FAILED',
+  'ERR_JOSE_ALG_NOT_ALLOWED',
+  'ERR_JOSE_NOT_SUPPORTED',
+]);
+
+function isCredentialVerificationError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return false;
+  }
+  return (
+    typeof error.code === 'string' && CREDENTIAL_ERROR_CODES.has(error.code)
+  );
+}
+
 export class JoseOidcVerifier implements OidcVerifier {
   constructor(
     private readonly resolver: TrustedKeyResolver,
@@ -49,7 +68,11 @@ export class JoseOidcVerifier implements OidcVerifier {
         throw error;
       }
 
-      throw new AuthenticationRequiredError();
+      if (isCredentialVerificationError(error)) {
+        throw new AuthenticationRequiredError();
+      }
+
+      throw error;
     }
   }
 }

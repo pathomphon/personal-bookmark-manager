@@ -36,6 +36,8 @@ On success it returns exactly `200 {"subject":"<verified access-token sub>"}`. Q
 
 Unexpected application errors retain the framework’s normal 500 behavior and are not a public authentication contract.
 
+Each JWKS dependency 503 also carries `X-Correlation-Id: <server-generated UUID>`. The server ignores any client-supplied correlation identifier and emits exactly one structured event containing only `{category:'oidc_jwks_dependency_unavailable', correlationId}`. Credential 401 responses and unexpected 500 responses do not emit that dependency event.
+
 ## OIDC dependency boundaries
 
 Runtime configuration is authoritative: the issuer is compared exactly and retained without trailing-slash normalization. The remote JWKS resolver only uses configured `OIDC_JWKS_URI`; a discovery document is observation-only and its `jwks_uri` is compared exactly rather than followed. Production configuration requires HTTPS, except development/test loopback HTTP.
@@ -44,7 +46,9 @@ The resolver uses finite configured timeout, cache maximum age, and cooldown dur
 
 PostgreSQL and OIDC are isolated dependencies: database unavailability affects `/health` but a valid already-verifiable access token can still use `/me`.
 
-`npm run oidc:inspect` produces only discovery comparison booleans, approved discovery metadata strings, `kid`/`kty`/`alg` JWKS summaries, and post-verification token type/comparison booleans. It never accepts a token argument, fetches a discovery-advertised JWKS URI, prints a compact token, subject, personal claim, private-key material, password, or fetch/JOSE diagnostic.
+`npm run oidc:inspect` produces only discovery comparison booleans, approved discovery metadata strings, `kid`/`kty`/`alg` JWKS summaries, and post-verification token type/comparison booleans. Discovery and JWKS requests use manual redirect handling; redirects become empty/failed observations. The command never accepts a token argument, fetches a discovery-advertised or redirected JWKS URI, prints a compact token, subject, personal claim, private-key material, password, or fetch/JOSE diagnostic.
+
+The destructive E2E database target rejects every query or fragment before starting Docker. Migration and test children receive the revalidated canonical URL, ordinary Compose/migration/test output is inherited, and only Docker label inspection is captured under a 4096-byte fail-closed cap.
 
 ## Traceable test matrix
 
@@ -67,9 +71,11 @@ PostgreSQL and OIDC are isolated dependencies: database unavailability affects `
 | Unknown JWKS `kid` | `npm test --workspace backend -- remote-jwks.spec.ts` and `npm run test:e2e` | credential classification and uniform 401 | not run in this evidence record |
 | Missing protected-header `kid`, blank/whitespace `kid`, or multiple matching trusted keys | `npm test --workspace backend -- remote-jwks.spec.ts` | each has the exact uniform 401 credential contract | not run in this evidence record |
 | JWKS timeout, refused listener, malformed body, and HTTP 500 | `npm test --workspace backend -- remote-jwks.spec.ts` and `npm run test:e2e` | sanitized 503 dependency contract | not run in this evidence record |
+| JWKS dependency correlation and unexpected sentinel | `npm test --workspace backend -- oidc-auth.guard.spec.ts remote-jwks.spec.ts oidc-verifier.spec.ts` and `npm run test:e2e` | one UUID-correlated sanitized event/header for 503; unexpected errors remain sanitized 500 | not run in this evidence record |
 | Cached-key outage before and after cache expiry | `npm run test:e2e` | cached matching key succeeds before expiry; refresh-needed outage is 503 after expiry | not run: Docker E2E environment unavailable |
 | Cooldown and key rotation | `npm run test:e2e` | rotated key is unavailable during cooldown then verifies after eligible refresh | not run: Docker E2E environment unavailable |
 | Inspector verified, failed, not-run, token redaction, and bounded streamed remote-data handling | `npm test --workspace backend -- inspect-oidc.spec.ts` | sanitized report only; oversized/malformed remote data yields empty/failed observations | passed: focused inspector suite |
+| Inspector redirect response | `npm test --workspace backend -- inspect-oidc.spec.ts` | redirect is not followed and yields empty/failed observations | not run in this evidence record |
 | E2E destructive target and Docker-label safety | `npm test --workspace backend -- test-database-runner.spec.ts` | unsafe target or label is rejected before reset/cleanup | not run in this evidence record |
 | Owner CRUD privacy | future owner CRUD suite | pending; Owner CRUD privacy not implemented in this phase | pending |
 

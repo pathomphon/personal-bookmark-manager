@@ -8,22 +8,52 @@ import {
 const COMPOSE_PROJECT = 'personal-bookmark-manager-e2e';
 const TEST_SERVICE = 'postgres-test';
 const TEST_CONTAINER = 'personal-bookmark-manager-e2e-postgres-test-1';
+const MAX_DOCKER_LABEL_OUTPUT_BYTES = 4096;
 
-function executeChild(command, args, { env, shell = false }) {
+function executeChild(
+  command,
+  args,
+  { env, shell = false, captureStdoutBytes },
+) {
   return new Promise((resolve, reject) => {
+    const captureStdout = captureStdoutBytes !== undefined;
     const child = spawn(command, args, {
       env,
       shell,
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', captureStdout ? 'pipe' : 'inherit', 'inherit'],
     });
-    let stdout = '';
+    const stdoutChunks = [];
+    let stdoutBytes = 0;
+    let settled = false;
 
     child.stdout?.on('data', (chunk) => {
-      stdout += chunk.toString();
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (stdoutBytes + bytes.byteLength > captureStdoutBytes) {
+        settled = true;
+        child.kill();
+        reject(new Error('Rejected Docker label inspection output'));
+        return;
+      }
+
+      stdoutBytes += bytes.byteLength;
+      stdoutChunks.push(bytes);
     });
-    child.once('error', reject);
+    child.once('error', (error) => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    });
     child.once('close', (code) => {
-      resolve({ code: code ?? 1, stdout });
+      if (!settled) {
+        settled = true;
+        resolve({
+          code: code ?? 1,
+          ...(captureStdout
+            ? { stdout: Buffer.concat(stdoutChunks).toString('utf8') }
+            : {}),
+        });
+      }
     });
   });
 }
@@ -60,8 +90,11 @@ export function normalizeNpmInvocation(command, args, runtime) {
 }
 
 function parseLabels(stdout) {
-  if (typeof stdout !== 'string') {
-    throw new Error('Rejected Docker labels');
+  if (
+    typeof stdout !== 'string' ||
+    Buffer.byteLength(stdout, 'utf8') > MAX_DOCKER_LABEL_OUTPUT_BYTES
+  ) {
+    throw new Error('Rejected Docker label inspection output');
   }
 
   try {
@@ -72,11 +105,11 @@ function parseLabels(stdout) {
 }
 
 function childEnvironment(env) {
-  validateTestDatabaseTarget(env);
+  const validatedTarget = validateTestDatabaseTarget(env);
 
   return {
     ...env,
-    DATABASE_URL: env.E2E_DATABASE_URL,
+    DATABASE_URL: validatedTarget.href,
   };
 }
 
@@ -162,7 +195,11 @@ export async function runTestDatabaseSuite({
             '{{json .Config.Labels}}',
             TEST_CONTAINER,
           ],
-          { env, shell: false },
+          {
+            env,
+            shell: false,
+            captureStdoutBytes: MAX_DOCKER_LABEL_OUTPUT_BYTES,
+          },
         );
 
         if (inspection.code !== 0) {

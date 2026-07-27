@@ -31,6 +31,7 @@ interface Invocation {
   readonly args: readonly string[];
   readonly env?: Record<string, string | undefined>;
   readonly shell?: false;
+  readonly captureStdoutBytes?: number;
 }
 
 interface CommandResult {
@@ -51,9 +52,16 @@ function createFakeExecutor(steps: readonly FakeStep[]) {
       options: {
         readonly env?: Record<string, string | undefined>;
         readonly shell?: false;
+        readonly captureStdoutBytes?: number;
       },
     ): Promise<CommandResult> => {
-      calls.push({ command, args, env: options.env, shell: options.shell });
+      calls.push({
+        command,
+        args,
+        env: options.env,
+        shell: options.shell,
+        captureStdoutBytes: options.captureStdoutBytes,
+      });
       const step = steps[calls.length - 1];
 
       if (step instanceof Error) {
@@ -124,6 +132,37 @@ describe('test database safety', () => {
       );
     }
   });
+
+  it.each([
+    '?host=attacker.example',
+    '?port=5432',
+    '?application_name=e2e',
+    '#ignored-fragment',
+  ])(
+    'rejects an ambiguous destructive target containing %s before any executor call',
+    async (suffix) => {
+      const environment = {
+        ...approvedEnvironment,
+        E2E_DATABASE_URL: `${approvedEnvironment.E2E_DATABASE_URL}${suffix}`,
+      };
+      const fake = createFakeExecutor([]);
+
+      let message = '';
+      try {
+        await runTestDatabaseSuite({
+          env: environment,
+          suiteCommand: e2eSuite,
+          execute: fake.execute,
+        });
+      } catch (error: unknown) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+
+      expect(message).toContain('Rejected test database');
+      expect(message).not.toContain(environment.E2E_DATABASE_URL);
+      expect(fake.calls).toEqual([]);
+    },
+  );
 
   it('accepts only labels from the approved Compose project and service', () => {
     expect(() => validateDockerLabels(approvedLabels)).not.toThrow();
@@ -399,6 +438,61 @@ describe('runTestDatabaseSuite', () => {
     expect(fake.calls[2]?.env?.DATABASE_URL).toBe(
       approvedEnvironment.E2E_DATABASE_URL,
     );
+    expect(fake.calls[0]?.captureStdoutBytes).toBeUndefined();
+    expect(fake.calls[1]?.captureStdoutBytes).toBeUndefined();
+    expect(fake.calls[2]?.captureStdoutBytes).toBeUndefined();
+    expect(fake.calls[3]?.captureStdoutBytes).toBe(4096);
+    expect(fake.calls[4]?.captureStdoutBytes).toBeUndefined();
+  });
+
+  it('uses the revalidated canonical target for migration and suite children', async () => {
+    const originalTarget =
+      'POSTGRESQL://bookmark_test:bookmark_test@127.0.0.1:55432/bookmark_manager_e2e';
+    const canonicalTarget = approvedEnvironment.E2E_DATABASE_URL;
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      { code: 0 },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: { ...approvedEnvironment, E2E_DATABASE_URL: originalTarget },
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+      }),
+    ).resolves.toBe(0);
+
+    expect(fake.calls[1]?.env?.DATABASE_URL).toBe(canonicalTarget);
+    expect(fake.calls[2]?.env?.DATABASE_URL).toBe(canonicalTarget);
+    expect(fake.calls[1]?.env?.DATABASE_URL).not.toBe(originalTarget);
+  });
+
+  it('rejects oversized Docker label output without attempting cleanup', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          ...approvedLabels,
+          padding: 'x'.repeat(4096),
+        }),
+      },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+      }),
+    ).rejects.toThrow('Rejected Docker label inspection output');
+
+    expect(fake.calls).toHaveLength(4);
   });
 
   it('returns a failing suite code even when cleanup fails in finally', async () => {

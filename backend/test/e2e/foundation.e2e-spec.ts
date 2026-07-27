@@ -19,6 +19,12 @@ const serviceUnavailable = {
   code: 'SERVICE_UNAVAILABLE',
   message: 'Service temporarily unavailable',
 };
+const internalServerError = {
+  statusCode: 500,
+  message: 'Internal server error',
+};
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe('foundation routes', () => {
   let app: INestApplication | undefined;
@@ -131,9 +137,15 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     closeApp = e2e.close;
   }
 
-  async function identityResponse(token: string | undefined) {
+  async function identityResponse(
+    token: string | undefined,
+    suppliedCorrelationId?: string,
+  ) {
     const call = request(app!.getHttpServer()).get('/me');
     if (token !== undefined) call.set('Authorization', token);
+    if (suppliedCorrelationId !== undefined) {
+      call.set('X-Correlation-Id', suppliedCorrelationId);
+    }
     return call;
   }
 
@@ -242,6 +254,7 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
 
     expect(response.status).toBe(401);
     expect(response.body).toEqual(authenticationRequired);
+    expect(response.headers['x-correlation-id']).toBeUndefined();
     expect(warn.mock.calls).toEqual([]);
   });
 
@@ -256,6 +269,7 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     expect(response.body).toEqual(authenticationRequired);
     // jose performs its normal unknown-kid retry after a successful initial load.
     expect(jwksServer!.requestCount).toBe(2);
+    expect(response.headers['x-correlation-id']).toBeUndefined();
     expect(warn.mock.calls).toEqual([]);
   });
 
@@ -272,12 +286,34 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
       const warn = vi.spyOn(Logger.prototype, 'warn');
       const token = await jwksServer!.sign();
 
-      const response = await identityResponse(`Bearer ${token}`);
+      const response = await identityResponse(
+        `Bearer ${token}`,
+        'attacker-controlled-id',
+      );
 
       expect(response.status).toBe(503);
       expect(response.body).toEqual(serviceUnavailable);
       expect(jwksServer!.requestCount).toBe(1);
-      expect(warn.mock.calls).toEqual([['oidc_jwks_dependency_unavailable']]);
+      const correlationId = response.headers['x-correlation-id'];
+      expect(correlationId).toMatch(uuidV4);
+      expect(correlationId).not.toBe('attacker-controlled-id');
+      expect(warn.mock.calls).toEqual([
+        [
+          {
+            category: 'oidc_jwks_dependency_unavailable',
+            correlationId,
+          },
+        ],
+      ]);
+      const evidence = JSON.stringify({
+        body: response.body,
+        correlationId,
+        event: warn.mock.calls,
+      });
+      expect(evidence).not.toContain(token);
+      expect(evidence).not.toContain(E2E_SUBJECTS.alice);
+      expect(evidence).not.toContain(jwksServer!.publicJwk.n);
+      expect(evidence).not.toMatch(/JOSE|fetch failed|sensitive resolver/i);
     },
   );
 
@@ -288,12 +324,25 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     const warn = vi.spyOn(Logger.prototype, 'warn');
     const token = await jwksServer!.sign();
 
-    const response = await identityResponse(`Bearer ${token}`);
+    const response = await identityResponse(
+      `Bearer ${token}`,
+      'attacker-controlled-id',
+    );
 
     expect(response.status).toBe(503);
     expect(response.body).toEqual(serviceUnavailable);
     expect(jwksServer!.requestCount).toBe(0);
-    expect(warn.mock.calls).toEqual([['oidc_jwks_dependency_unavailable']]);
+    const correlationId = response.headers['x-correlation-id'];
+    expect(correlationId).toMatch(uuidV4);
+    expect(correlationId).not.toBe('attacker-controlled-id');
+    expect(warn.mock.calls).toEqual([
+      [
+        {
+          category: 'oidc_jwks_dependency_unavailable',
+          correlationId,
+        },
+      ],
+    ]);
   });
 
   it('uses a cached matching key during an outage and refreshes after expiry', async () => {
@@ -319,7 +368,44 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     expect(afterExpiry.status).toBe(503);
     expect(afterExpiry.body).toEqual(serviceUnavailable);
     expect(jwksServer!.requestCount).toBe(2);
-    expect(warn.mock.calls).toEqual([['oidc_jwks_dependency_unavailable']]);
+    const correlationId = afterExpiry.headers['x-correlation-id'];
+    expect(correlationId).toMatch(uuidV4);
+    expect(warn.mock.calls).toEqual([
+      [
+        {
+          category: 'oidc_jwks_dependency_unavailable',
+          correlationId,
+        },
+      ],
+    ]);
+  });
+
+  it('returns a sanitized 500 for an unexpected verifier sentinel without dependency logging', async () => {
+    await closeApp?.();
+    const sentinel = new Error('unexpected-sensitive-verifier-sentinel');
+    const e2e = await createE2eApp(
+      jwksServer!,
+      readyDatabaseUrl,
+      {},
+      {
+        verifier: {
+          verify: async () => {
+            throw sentinel;
+          },
+        },
+      },
+    );
+    app = e2e.app;
+    closeApp = e2e.close;
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+
+    const response = await identityResponse('Bearer synthetic-token');
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual(internalServerError);
+    expect(JSON.stringify(response.body)).not.toContain(sentinel.message);
+    expect(response.headers['x-correlation-id']).toBeUndefined();
+    expect(warn.mock.calls).toEqual([]);
   });
 
   it('does not refetch a rotated kid during cooldown, then verifies it after refresh', async () => {

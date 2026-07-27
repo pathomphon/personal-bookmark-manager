@@ -122,6 +122,7 @@ async function fetchJson(
     const response = await fetchFn(url, {
       method: 'GET',
       headers: { accept: 'application/json' },
+      redirect: 'manual',
       signal: controller.signal,
     });
     if (!response.ok) return undefined;
@@ -221,10 +222,7 @@ function inspectJwks(document: unknown): OidcInspectionReport['jwks'] {
 }
 
 function productionVerifier(config: RuntimeConfig): OidcVerifier {
-  return new JoseOidcVerifier(
-    createTrustedRemoteJwks(config, { warn: () => undefined }),
-    config.oidc,
-  );
+  return new JoseOidcVerifier(createTrustedRemoteJwks(config), config.oidc);
 }
 
 function inspectVerifiedToken(

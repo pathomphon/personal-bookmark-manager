@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { JWTVerifyGetKey } from 'jose';
+import { describe, expect, it } from 'vitest';
+import { createLocalJWKSet, type JWTVerifyGetKey } from 'jose';
 import {
   AuthenticationRequiredError,
   DependencyUnavailableError,
@@ -12,10 +12,14 @@ const header = {
 } as Parameters<JWTVerifyGetKey>[0];
 const token = {} as Parameters<JWTVerifyGetKey>[1];
 
-function failingResolver(code: string): JWTVerifyGetKey {
+function failingResolver(error: unknown): JWTVerifyGetKey {
   return (async () => {
-    throw Object.assign(new Error('sensitive resolver error'), { code });
+    throw error;
   }) as JWTVerifyGetKey;
+}
+
+function codedError(code: string): Error {
+  return Object.assign(new Error('sensitive resolver error'), { code });
 }
 
 describe('wrapTrustedKeyResolver', () => {
@@ -26,65 +30,84 @@ describe('wrapTrustedKeyResolver', () => {
   ])(
     'rejects a missing or blank protected-header kid before key resolution',
     async (protectedHeader) => {
-      const logger = { warn: vi.fn() };
       const resolver = wrapTrustedKeyResolver(
-        failingResolver('ERR_JWKS_TIMEOUT'),
-        logger,
+        failingResolver(codedError('ERR_JWKS_TIMEOUT')),
       );
 
       await expect(resolver(protectedHeader, token)).rejects.toBeInstanceOf(
         AuthenticationRequiredError,
       );
-      expect(logger.warn).not.toHaveBeenCalled();
     },
   );
 
   it('classifies an unknown key as an authentication failure', async () => {
-    const logger = { warn: vi.fn() };
     const resolver = wrapTrustedKeyResolver(
-      failingResolver('ERR_JWKS_NO_MATCHING_KEY'),
-      logger,
+      failingResolver(codedError('ERR_JWKS_NO_MATCHING_KEY')),
     );
 
     await expect(resolver(header, token)).rejects.toBeInstanceOf(
       AuthenticationRequiredError,
     );
-    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('classifies multiple matching trusted keys as an authentication failure', async () => {
-    const logger = { warn: vi.fn() };
     const resolver = wrapTrustedKeyResolver(
-      failingResolver('ERR_JWKS_MULTIPLE_MATCHING_KEYS'),
-      logger,
+      failingResolver(codedError('ERR_JWKS_MULTIPLE_MATCHING_KEYS')),
     );
 
     await expect(
       resolver({ alg: 'RS256', kid: 'ambiguous' }, token),
     ).rejects.toBeInstanceOf(AuthenticationRequiredError);
-    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it.each([
     'ERR_JWKS_TIMEOUT',
-    'ECONNREFUSED',
     'ERR_JWKS_INVALID',
-    'ERR_JWKS_HTTP_ERROR',
-  ])(
-    'classifies JWKS dependency failure %s without sensitive logs',
+    'ERR_JWK_INVALID',
+    'ERR_JOSE_GENERIC',
+    'ERR_JOSE_NOT_SUPPORTED',
+  ])('classifies known remote JWKS dependency failure %s', async (code) => {
+    const resolver = wrapTrustedKeyResolver(failingResolver(codedError(code)));
+
+    await expect(resolver(header, token)).rejects.toBeInstanceOf(
+      DependencyUnavailableError,
+    );
+  });
+
+  it.each(['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'])(
+    'classifies recognized Node fetch failure %s as dependency unavailable',
     async (code) => {
-      const logger = { warn: vi.fn() };
-      const resolver = wrapTrustedKeyResolver(failingResolver(code), logger);
+      const networkCause = codedError(code);
+      const fetchFailure = new TypeError('fetch failed', {
+        cause: networkCause,
+      });
+      const resolver = wrapTrustedKeyResolver(failingResolver(fetchFailure));
 
       await expect(resolver(header, token)).rejects.toBeInstanceOf(
         DependencyUnavailableError,
       );
-      expect(logger.warn).toHaveBeenCalledWith(
-        'oidc_jwks_dependency_unavailable',
-      );
-      expect(logger.warn).not.toHaveBeenCalledWith(
-        expect.stringContaining('sensitive'),
-      );
     },
   );
+
+  it('classifies the installed jose malformed-RSA DataError as dependency unavailable', async () => {
+    const malformedJwksResolver = createLocalJWKSet({
+      keys: [{ kty: 'RSA', kid: 'selected-key', alg: 'RS256' }],
+    });
+    const resolver = wrapTrustedKeyResolver(malformedJwksResolver);
+
+    await expect(resolver(header, token)).rejects.toBeInstanceOf(
+      DependencyUnavailableError,
+    );
+  });
+
+  it.each([
+    new Error('unexpected sentinel'),
+    new TypeError('arbitrary type error'),
+    new DOMException('unexpected operation failure', 'OperationError'),
+    codedError('ERR_UNEXPECTED_SENTINEL'),
+  ])('rethrows an unexpected resolver error unchanged', async (sentinel) => {
+    const resolver = wrapTrustedKeyResolver(failingResolver(sentinel));
+
+    await expect(resolver(header, token)).rejects.toBe(sentinel);
+  });
 });

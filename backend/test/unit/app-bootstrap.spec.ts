@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { INestApplication } from '@nestjs/common';
-import { createApp } from '../../src/create-app.js';
+import { createApp, loggerLevelsForEnvironment } from '../../src/create-app.js';
+import { startServer } from '../../src/bootstrap.js';
 
 describe('createApp', () => {
   let app: INestApplication | undefined;
@@ -29,5 +30,34 @@ describe('createApp', () => {
     app = await createApp();
     await app.init();
     expect(app.getHttpServer()).toBeDefined();
+  });
+
+  it('uses explicit logger allowlists outside tests and silence only in tests', () => {
+    expect(loggerLevelsForEnvironment('development')).toEqual([
+      'error',
+      'warn',
+      'log',
+      'debug',
+      'verbose',
+    ]);
+    expect(loggerLevelsForEnvironment('production')).toEqual([
+      'error',
+      'warn',
+      'log',
+    ]);
+    expect(loggerLevelsForEnvironment('test')).toBe(false);
+  });
+
+  it('enables shutdown hooks before production listen', async () => {
+    const calls: string[] = [];
+    const fakeApp = {
+      enableShutdownHooks: () => calls.push('enableShutdownHooks'),
+      listen: async (port: number) => {
+        calls.push(`listen:${port}`);
+      },
+    } as unknown as INestApplication;
+
+    await expect(startServer(async () => fakeApp, 4321)).resolves.toBe(fakeApp);
+    expect(calls).toEqual(['enableShutdownHooks', 'listen:4321']);
   });
 });

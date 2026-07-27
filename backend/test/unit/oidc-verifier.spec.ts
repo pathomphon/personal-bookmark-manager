@@ -159,4 +159,18 @@ describe('JoseOidcVerifier', () => {
       AuthenticationRequiredError,
     );
   });
+
+  it('rethrows an unexpected resolver failure unchanged', async () => {
+    const token = await signRs256({
+      subject: 'alice',
+      issuedAt: now,
+      expiresAt: now + 60,
+    });
+    const sentinel = new Error('unexpected verifier sentinel');
+    const resolver = (async () => {
+      throw sentinel;
+    }) as JWTVerifyGetKey;
+
+    await expect(createVerifier(resolver).verify(token)).rejects.toBe(sentinel);
+  });
 });

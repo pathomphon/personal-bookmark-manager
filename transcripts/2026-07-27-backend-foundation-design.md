@@ -1,6 +1,6 @@
 # Backend foundation design transcript
 
-This is an intentionally concise, sanitized process record. It preserves the useful imperfect reasoning rather than presenting a fictional straight line.
+This is an intentionally concise, sanitized process record. The “Initial thought” passages below are reconstructed design narrative, not verbatim prompt or terminal output. Real excerpts and command results are separated later in this document.
 
 > Initial thought: discovery can tell the inspector where JWKS lives.
 
@@ -29,3 +29,33 @@ Secrets, tokens, private keys, passwords, connection strings, and personal claim
 The root verification sequence completed against the synthetic disposable E2E target before the CI commit. At `2026-07-27T09:52:44Z`, the guarded E2E command was rerun at tested commit `6614728bb4ac5f62a349ef8d5b2fc1830bf2cb61` and exited zero; the HEAD checked immediately afterward was unchanged. The runner created and then removed only the label-validated test container, volume, and network.
 
 The nested Vitest summary is intentionally captured by the cleanup-safe runner, so the observed command evidence is its zero exit status; the inspected E2E suite defines 29 cases. Tenant discovery and real access-token inspection were not run because their runtime variables were absent. No token was supplied, logged, or replaced with an ID token.
+
+## Real user excerpts
+
+The following excerpts are preserved verbatim:
+
+> อ่าน kid และ alg จาก protected header → เลือก public key จาก trusted JWKS → verify signature โดยจำกัด algorithm จาก server configuration
+
+> PostgreSQL แยก development และ test
+
+> `ALLOW_TEST_DATABASE_RESET=true`
+
+> Verified at commit: <commit-sha>
+
+## Real sanitized command history
+
+These entries come from the ignored task reports; absent output is not reconstructed.
+
+- Dependency setup: the Task 1 report records unavailable `@eslint/js@10.8.0`, user-approved correction to `@eslint/js@10.0.1`, and `npm ls --workspace backend --depth=0` confirming the exact installed set. The report did not preserve the original registry command/error verbatim.
+- Windows process recovery: `npm test --workspace backend -- test-database-runner.spec.ts` exposed `spawn npm ENOENT`; fixed node/npm-CLI invocation plus `shell:false` made the rerun pass 24 tests.
+- Stale-cache proof: `npm run test:e2e` failed with `expected 1 to be 2`; keeping the JWKS fixture live and switching it to timeout after warm-up made the rerun observe one request before expiry and two after expiry.
+- Inspector proof: `npm test --workspace backend -- inspect-oidc.spec.ts` recorded the Windows file-URL CLI failure, then deceptive/absent-length overflow failures, then a valid oversized `Content-Length` stream pull. The Windows entry-point correction, 256 KiB body cap, deterministic output caps, and corrected reader instrumentation produced 11 files / 123 passing tests.
+- Prior final proof: `npm ci` exited 0 with 412 packages installed and `npm run verify` exited 0 with 11 unit files / 123 tests plus guarded integration/E2E. `npm run test:e2e` then exited 0 at tested SHA `6614728bb4ac5f62a349ef8d5b2fc1830bf2cb61` at `2026-07-27T09:52:44Z`; HEAD was unchanged.
+
+## Hardening-wave command history before the new tested SHA
+
+Focused RED/GREEN commands covered destructive-target query/fragment rejection, canonical child URLs, bounded label capture, surfaced child summaries, production logger allowlists, shutdown-hook ordering, no-follow inspector fetches, narrow jose/network taxonomy, sanitized unexpected 500 handling, and one structured UUID-correlated JWKS dependency event at the HTTP boundary. The final pre-commit suite output was 11 unit files / 140 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests, with exact-label Docker cleanup after both guarded runs.
+
+A subsequent read-only review used the installed `jose@6.2.4` local JWK resolver and genuinely observed malformed RSA material fail as `DataError: Invalid keyData`. The added RED recorded two failures (`DataError` and malformed-key `ERR_JOSE_NOT_SUPPORTED`); the narrow recovery rerun passed 11 unit files / 143 tests and retained unchanged handling for an `OperationError` sentinel.
+
+The post-review pre-commit `npm run verify` exited zero with format, lint, typecheck, build, 11 unit files / 143 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests. The guarded runner again removed only its exact-label test resources.

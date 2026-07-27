@@ -36,6 +36,14 @@ export function validateTestDatabaseTarget(env) {
     reject('E2E_DATABASE_URL');
   }
 
+  if (env.E2E_DATABASE_URL.includes('?')) {
+    reject('query');
+  }
+
+  if (env.E2E_DATABASE_URL.includes('#')) {
+    reject('fragment');
+  }
+
   if (target.protocol !== EXPECTED_TARGET.protocol) {
     reject('protocol');
   }

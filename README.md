@@ -37,7 +37,7 @@ $env:E2E_DATABASE_URL='<approved disposable E2E PostgreSQL URL>'
 npm run test:e2e
 ```
 
-Use only that disposable target; the runner validates its host, port, database name, Compose labels, and reset flag before cleanup. `npm run test:integration` uses the same safety boundary.
+Use only that disposable target; the runner rejects query/fragment overrides, validates its host, port, database name, Compose labels, and reset flag, and revalidates before migration and cleanup. `npm run test:integration` uses the same safety boundary.
 
 ## OIDC inspection
 

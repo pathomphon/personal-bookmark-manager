@@ -10,6 +10,8 @@ import {
   E2E_OIDC_ISSUER,
   LoopbackJwksServer,
 } from './jwks-server.js';
+import type { OidcVerifier } from '../../src/auth/current-user.js';
+import { OIDC_VERIFIER } from '../../src/auth/oidc-auth.guard.js';
 
 export interface E2eApplication {
   readonly app: INestApplication;
@@ -22,10 +24,15 @@ export interface E2eOidcTiming {
   readonly jwksCooldownMs?: number;
 }
 
+export interface E2eAuthOverrides {
+  readonly verifier?: OidcVerifier;
+}
+
 export async function createE2eApp(
   jwksServer: LoopbackJwksServer,
   databaseUrl: string,
   timing: E2eOidcTiming = {},
+  authOverrides: E2eAuthOverrides = {},
 ): Promise<E2eApplication> {
   const runtimeConfig: RuntimeConfig = {
     nodeEnv: 'test',
@@ -44,12 +51,17 @@ export async function createE2eApp(
     },
   };
 
-  const moduleRef = await Test.createTestingModule({
+  const moduleBuilder = Test.createTestingModule({
     imports: [AppModule],
   })
     .overrideProvider(RUNTIME_CONFIG)
-    .useValue(runtimeConfig)
-    .compile();
+    .useValue(runtimeConfig);
+  if (authOverrides.verifier !== undefined) {
+    moduleBuilder
+      .overrideProvider(OIDC_VERIFIER)
+      .useValue(authOverrides.verifier);
+  }
+  const moduleRef = await moduleBuilder.compile();
   const app = moduleRef.createNestApplication({ logger: false });
   await app.listen(0, '127.0.0.1');
 
