@@ -6,6 +6,7 @@
     "build": "tsc -p tsconfig.build.json",
     "format:check": "prettier --check src test *.ts *.json",
     "lint": "eslint src test --max-warnings=0",
+    "oidc:inspect": "node dist/oidc/inspect-oidc.js",
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:migrate:deploy": "prisma migrate deploy",

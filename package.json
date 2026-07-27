@@ -13,6 +13,7 @@
     "build": "npm run build --workspace backend",
     "format:check": "npm run format:check --workspace backend",
     "lint": "npm run lint --workspace backend",
+    "oidc:inspect": "npm run build --workspace backend && npm run oidc:inspect --workspace backend",
     "postinstall": "npm run prisma:generate --workspace backend",
     "test": "npm test --workspace backend",
     "test:e2e": "node scripts/run-e2e.mjs",
