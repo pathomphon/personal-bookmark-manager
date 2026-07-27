@@ -91,5 +91,29 @@ Result:
 - JWKS dependency cases: not run — explicit disposable PostgreSQL Docker configuration was not supplied for this record.
 - Health dependency isolation: not run — explicit disposable PostgreSQL Docker configuration was not supplied for this record.
 - Owner CRUD privacy: not implemented in this phase.
+
 - Discovery inspection: not run — required OIDC runtime configuration is absent from this environment.
 - Real access-token inspection: not run — `OIDC_SMOKE_ACCESS_TOKEN` is absent; no ID token was substituted.
+
+### Verified synthetic E2E record
+
+Tested commit: `6614728bb4ac5f62a349ef8d5b2fc1830bf2cb61`
+
+Tested at UTC: `2026-07-27T09:52:44Z`
+
+The guarded runner completed at the tested commit and confirmed the same HEAD afterward. Its cleanup removed the purpose-named PostgreSQL test container, volume, and network after label validation.
+
+Command:
+
+```text
+npm run test:e2e
+```
+
+Result:
+
+- Authentication E2E: passed (guarded command exited 0; 29 defined E2E cases cover the authenticated route and adversarial credential matrix).
+- JWKS dependency cases: passed (guarded command exited 0; timeout, refusal, malformed-JWKS, HTTP-failure, cache, and rotation cases are in the 29-case suite).
+- Health dependency isolation: passed (guarded command exited 0; ready and unavailable PostgreSQL isolation cases are in the 29-case suite).
+- Owner CRUD privacy: not implemented in this phase.
+
+The guarded runner intentionally does not relay the nested Vitest summary, so the command output proves exit status while the 29-case count is the inspected E2E suite definition. Tenant discovery and real access-token inspection remain not run: the required runtime variables were absent and no token was supplied or substituted.

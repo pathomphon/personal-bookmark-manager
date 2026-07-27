@@ -15,3 +15,10 @@ The work was deliberately split into workspace/configuration, destructive-test s
 - Verification evidence is traceable to commands and outcomes. Missing tenant/token access is recorded as not run instead of simulated or replaced with an ID token.
 
 No secrets, compact tokens, connection strings, subjects, personal claims, private keys, or passwords are retained in this record.
+
+## Verification process notes
+
+- Clean-install root verification ran with synthetic disposable-E2E configuration and completed format, lint, typecheck, build, unit, integration, and E2E commands before the tested CI commit.
+- The exact tested commit `6614728bb4ac5f62a349ef8d5b2fc1830bf2cb61` then ran the guarded E2E command at `2026-07-27T09:52:44Z`; the command exited zero and HEAD was unchanged afterward.
+- The database runner created only its purpose-named resource set, revalidated target and labels, and removed its test container, volume, and network. No persistent development database was used.
+- Tenant discovery and real access-token evidence remain not run because the relevant runtime variables were absent. No access token or ID token was supplied, printed, or substituted.
