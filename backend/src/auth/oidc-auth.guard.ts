@@ -8,7 +8,10 @@ import {
 import { Reflector } from '@nestjs/core';
 import { extractBearerToken } from './bearer-token.js';
 import type { AuthenticatedRequest, OidcVerifier } from './current-user.js';
-import { DependencyUnavailableError } from '../errors/public-errors.js';
+import {
+  AuthenticationRequiredError,
+  DependencyUnavailableError,
+} from '../errors/public-errors.js';
 import { IS_PUBLIC_ROUTE } from './public-route.js';
 
 export const OIDC_VERIFIER = Symbol('OIDC_VERIFIER');
@@ -24,6 +27,19 @@ const dependencyUnavailableBody = {
   code: 'SERVICE_UNAVAILABLE',
   message: 'Service temporarily unavailable',
 } as const;
+
+function extractRequestBearerToken(request: AuthenticatedRequest): string {
+  if (request.headersDistinct !== undefined) {
+    const values = request.headersDistinct.authorization;
+    if (!Array.isArray(values) || values.length !== 1) {
+      return extractBearerToken(undefined);
+    }
+
+    return extractBearerToken(values[0]);
+  }
+
+  return extractBearerToken(request.headers.authorization);
+}
 
 @Injectable()
 export class OidcAuthGuard implements CanActivate {
@@ -45,7 +61,7 @@ export class OidcAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
     try {
-      const token = extractBearerToken(request.headers.authorization);
+      const token = extractRequestBearerToken(request);
       request.currentUser = await this.verifier.verify(token);
       return true;
     } catch (error) {
@@ -54,6 +70,10 @@ export class OidcAuthGuard implements CanActivate {
           dependencyUnavailableBody,
           HttpStatus.SERVICE_UNAVAILABLE,
         );
+      }
+
+      if (!(error instanceof AuthenticationRequiredError)) {
+        throw error;
       }
 
       throw new HttpException(

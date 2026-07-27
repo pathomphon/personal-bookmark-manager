@@ -26,10 +26,17 @@ export function wrapTrustedKeyResolver(
   logger: AuthSecurityLogger,
 ): TrustedKeyResolver {
   return async (header, token) => {
+    if (typeof header.kid !== 'string' || header.kid.trim().length === 0) {
+      throw new AuthenticationRequiredError();
+    }
+
     try {
       return await resolver(header, token);
     } catch (error) {
-      if (errorCode(error) === 'ERR_JWKS_NO_MATCHING_KEY') {
+      if (
+        errorCode(error) === 'ERR_JWKS_NO_MATCHING_KEY' ||
+        errorCode(error) === 'ERR_JWKS_MULTIPLE_MATCHING_KEYS'
+      ) {
         throw new AuthenticationRequiredError();
       }
 

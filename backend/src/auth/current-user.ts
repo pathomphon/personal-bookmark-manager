@@ -1,11 +1,8 @@
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
+import type { Request } from 'express';
 
 export interface CurrentUser {
   readonly subject: string;
-}
-
-interface Request {
-  readonly headers: Readonly<Record<string, string | string[] | undefined>>;
 }
 
 export interface AuthenticatedRequest extends Request {

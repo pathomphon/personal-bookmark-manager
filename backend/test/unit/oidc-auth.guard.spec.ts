@@ -1,7 +1,8 @@
 import { HttpException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
 import type { Reflector } from '@nestjs/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { Request } from 'express';
 import {
   AuthenticationRequiredError,
   DependencyUnavailableError,
@@ -60,6 +61,32 @@ describe('OidcAuthGuard', () => {
     expect(request.currentUser).toEqual({ subject: 'alice' });
   });
 
+  it('uses the single Node headersDistinct authorization value over headers', async () => {
+    const request = {
+      headers: { authorization: 'Bearer ignored' },
+      headersDistinct: { authorization: ['Bearer distinct'] },
+    } as unknown as AuthenticatedRequest;
+    const guard = new OidcAuthGuard(
+      reflector(false),
+      verifierThat(async (token) => ({
+        subject: token === 'distinct' ? 'alice' : 'mallory',
+      })),
+    );
+
+    await expect(guard.canActivate(contextFor(request))).resolves.toBe(true);
+    expect(request.currentUser).toEqual({ subject: 'alice' });
+  });
+
+  it('keeps the Express request surface alongside currentUser', () => {
+    const request = {} as AuthenticatedRequest;
+    const expressRequest = request as Request;
+
+    expectTypeOf(expressRequest.hostname).toEqualTypeOf<string>();
+    expectTypeOf(request.currentUser).toEqualTypeOf<
+      { readonly subject: string } | undefined
+    >();
+  });
+
   it('maps every credential failure to the uniform 401 response', async () => {
     const request = {
       headers: { authorization: 'Bearer token' },
@@ -105,6 +132,23 @@ describe('OidcAuthGuard', () => {
             code: 'SERVICE_UNAVAILABLE',
             message: 'Service temporarily unavailable',
           }),
+    );
+  });
+
+  it('rethows unknown errors for Nest standard 500 handling', async () => {
+    const internalError = new Error('internal-only detail');
+    const request = {
+      headers: { authorization: 'Bearer token' },
+    } as AuthenticatedRequest;
+    const guard = new OidcAuthGuard(
+      reflector(false),
+      verifierThat(async () => {
+        throw internalError;
+      }),
+    );
+
+    await expect(guard.canActivate(contextFor(request))).rejects.toBe(
+      internalError,
     );
   });
 });

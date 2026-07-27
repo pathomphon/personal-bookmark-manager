@@ -6,7 +6,10 @@ import {
 } from '../../src/errors/public-errors.js';
 import { wrapTrustedKeyResolver } from '../../src/auth/remote-jwks.js';
 
-const header = {} as Parameters<JWTVerifyGetKey>[0];
+const header = {
+  alg: 'RS256',
+  kid: 'selected-key',
+} as Parameters<JWTVerifyGetKey>[0];
 const token = {} as Parameters<JWTVerifyGetKey>[1];
 
 function failingResolver(code: string): JWTVerifyGetKey {
@@ -16,6 +19,26 @@ function failingResolver(code: string): JWTVerifyGetKey {
 }
 
 describe('wrapTrustedKeyResolver', () => {
+  it.each([
+    { alg: 'RS256', kid: undefined },
+    { alg: 'RS256', kid: '' },
+    { alg: 'RS256', kid: '   ' },
+  ])(
+    'rejects a missing or blank protected-header kid before key resolution',
+    async (protectedHeader) => {
+      const logger = { warn: vi.fn() };
+      const resolver = wrapTrustedKeyResolver(
+        failingResolver('ERR_JWKS_TIMEOUT'),
+        logger,
+      );
+
+      await expect(resolver(protectedHeader, token)).rejects.toBeInstanceOf(
+        AuthenticationRequiredError,
+      );
+      expect(logger.warn).not.toHaveBeenCalled();
+    },
+  );
+
   it('classifies an unknown key as an authentication failure', async () => {
     const logger = { warn: vi.fn() };
     const resolver = wrapTrustedKeyResolver(
@@ -26,6 +49,19 @@ describe('wrapTrustedKeyResolver', () => {
     await expect(resolver(header, token)).rejects.toBeInstanceOf(
       AuthenticationRequiredError,
     );
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('classifies multiple matching trusted keys as an authentication failure', async () => {
+    const logger = { warn: vi.fn() };
+    const resolver = wrapTrustedKeyResolver(
+      failingResolver('ERR_JWKS_MULTIPLE_MATCHING_KEYS'),
+      logger,
+    );
+
+    await expect(
+      resolver({ alg: 'RS256', kid: 'ambiguous' }, token),
+    ).rejects.toBeInstanceOf(AuthenticationRequiredError);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
