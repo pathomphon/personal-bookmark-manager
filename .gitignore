@@ -17,6 +17,7 @@ node_modules/
 dist/
 coverage/
 .vite/
+/backend/src/generated/prisma/
 
 # Logs and local tooling
 *.log

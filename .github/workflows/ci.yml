@@ -1,0 +1,26 @@
+name: Verify backend foundation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      ALLOW_TEST_DATABASE_RESET: 'true'
+      E2E_DATABASE_URL: postgresql://bookmark_test:bookmark_test@127.0.0.1:55432/bookmark_manager_e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run verify

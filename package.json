@@ -1,0 +1,24 @@
+{
+  "name": "personal-bookmark-manager",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "backend"
+  ],
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11 <12"
+  },
+  "scripts": {
+    "build": "npm run build --workspace backend",
+    "format:check": "npm run format:check --workspace backend",
+    "lint": "npm run lint --workspace backend",
+    "oidc:inspect": "npm run build --workspace backend && npm run oidc:inspect --workspace backend",
+    "postinstall": "npm run prisma:generate --workspace backend",
+    "test": "npm test --workspace backend",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:integration": "node scripts/run-integration.mjs",
+    "typecheck": "npm run typecheck --workspace backend",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm test && npm run test:integration && npm run test:e2e"
+  }
+}
