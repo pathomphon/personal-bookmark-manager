@@ -3,7 +3,11 @@ import {
   validateDockerLabels,
   validateTestDatabaseTarget,
 } from '../../../scripts/test-database-safety.mjs';
-import { runTestDatabaseSuite } from '../../../scripts/test-database-runner.mjs';
+import {
+  normalizeNpmInvocation,
+  resolveNpmInvocation,
+  runTestDatabaseSuite,
+} from '../../../scripts/test-database-runner.mjs';
 
 const approvedEnvironment = {
   NODE_ENV: 'test',
@@ -26,6 +30,7 @@ interface Invocation {
   readonly command: string;
   readonly args: readonly string[];
   readonly env?: Record<string, string | undefined>;
+  readonly shell?: false;
 }
 
 interface CommandResult {
@@ -43,9 +48,12 @@ function createFakeExecutor(steps: readonly FakeStep[]) {
     execute: async (
       command: string,
       args: readonly string[],
-      options: { readonly env?: Record<string, string | undefined> },
+      options: {
+        readonly env?: Record<string, string | undefined>;
+        readonly shell?: false;
+      },
     ): Promise<CommandResult> => {
-      calls.push({ command, args, env: options.env });
+      calls.push({ command, args, env: options.env, shell: options.shell });
       const step = steps[calls.length - 1];
 
       if (step instanceof Error) {
@@ -135,7 +143,99 @@ describe('test database safety', () => {
   });
 });
 
+describe('npm command normalization', () => {
+  it('uses node and the bundled npm CLI arguments on Windows', () => {
+    expect(
+      resolveNpmInvocation({
+        platform: 'win32',
+        execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      }),
+    ).toEqual({
+      command: 'C:\\Program Files\\nodejs\\node.exe',
+      argsPrefix: [
+        'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+      ],
+    });
+  });
+
+  it('retains the npm executable with no wrapper arguments outside Windows', () => {
+    expect(
+      resolveNpmInvocation({
+        platform: 'linux',
+        execPath: '/usr/local/bin/node',
+      }),
+    ).toEqual({ command: 'npm', argsPrefix: [] });
+  });
+
+  it('prefixes fixed npm arguments with the Windows CLI path without using a shell', () => {
+    expect(
+      normalizeNpmInvocation(
+        'npm',
+        ['run', 'prisma:migrate:deploy', '--workspace', 'backend'],
+        {
+          platform: 'win32',
+          execPath: 'C:\\Program Files\\nodejs\\node.exe',
+        },
+      ),
+    ).toEqual({
+      command: 'C:\\Program Files\\nodejs\\node.exe',
+      args: [
+        'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+        'run',
+        'prisma:migrate:deploy',
+        '--workspace',
+        'backend',
+      ],
+    });
+  });
+});
+
 describe('runTestDatabaseSuite', () => {
+  it('normalizes both migration and raw suite npm invocations on Windows', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      { code: 0 },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+        npmRuntime: {
+          platform: 'win32',
+          execPath: 'C:\\Program Files\\nodejs\\node.exe',
+        },
+      }),
+    ).resolves.toBe(0);
+
+    expect(fake.calls[1]).toMatchObject({
+      command: 'C:\\Program Files\\nodejs\\node.exe',
+      shell: false,
+      args: [
+        'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+        'run',
+        'prisma:migrate:deploy',
+        '--workspace',
+        'backend',
+      ],
+    });
+    expect(fake.calls[2]).toMatchObject({
+      command: 'C:\\Program Files\\nodejs\\node.exe',
+      shell: false,
+      args: [
+        'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+        'run',
+        'test:e2e:raw',
+        '--workspace',
+        'backend',
+      ],
+    });
+  });
+
   it('cleans a partially started test target and preserves a nonzero start code', async () => {
     const fake = createFakeExecutor([
       { code: 23 },
@@ -259,6 +359,7 @@ describe('runTestDatabaseSuite', () => {
         env: { ...approvedEnvironment, DATABASE_URL: 'postgresql://unsafe' },
         suiteCommand: e2eSuite,
         execute: fake.execute,
+        npmRuntime: { platform: 'linux', execPath: '/usr/local/bin/node' },
       }),
     ).resolves.toBe(0);
 

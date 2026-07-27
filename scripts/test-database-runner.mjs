@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { win32 } from 'node:path';
 import {
   validateDockerLabels,
   validateTestDatabaseTarget,
@@ -8,11 +9,11 @@ const COMPOSE_PROJECT = 'personal-bookmark-manager-e2e';
 const TEST_SERVICE = 'postgres-test';
 const TEST_CONTAINER = 'personal-bookmark-manager-e2e-postgres-test-1';
 
-function executeChild(command, args, { env }) {
+function executeChild(command, args, { env, shell = false }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       env,
-      shell: false,
+      shell,
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     let stdout = '';
@@ -25,6 +26,37 @@ function executeChild(command, args, { env }) {
       resolve({ code: code ?? 1, stdout });
     });
   });
+}
+
+export function resolveNpmInvocation({
+  platform = process.platform,
+  execPath = process.execPath,
+} = {}) {
+  if (platform !== 'win32') {
+    return { command: 'npm', argsPrefix: [] };
+  }
+
+  return {
+    command: execPath,
+    argsPrefix: [
+      win32.join(
+        win32.dirname(execPath),
+        'node_modules',
+        'npm',
+        'bin',
+        'npm-cli.js',
+      ),
+    ],
+  };
+}
+
+export function normalizeNpmInvocation(command, args, runtime) {
+  if (command !== 'npm') {
+    return { command, args: [...args] };
+  }
+
+  const npm = resolveNpmInvocation(runtime);
+  return { command: npm.command, args: [...npm.argsPrefix, ...args] };
 }
 
 function parseLabels(stdout) {
@@ -53,6 +85,7 @@ export async function runTestDatabaseSuite({
   suiteCommand,
   execute = executeChild,
   logger = console,
+  npmRuntime,
 }) {
   let startAttempted = false;
   let startExitCode;
@@ -75,7 +108,7 @@ export async function runTestDatabaseSuite({
           '--wait',
           TEST_SERVICE,
         ],
-        { env },
+        { env, shell: false },
       );
     } catch (error) {
       startThrew = true;
@@ -87,18 +120,30 @@ export async function runTestDatabaseSuite({
       suiteExitCode = start.code;
     } else {
       const safeChildEnvironment = childEnvironment(env);
-      const migration = await execute(
+      const migrationCommand = normalizeNpmInvocation(
         'npm',
         ['run', 'prisma:migrate:deploy', '--workspace', 'backend'],
-        { env: safeChildEnvironment },
+        npmRuntime,
+      );
+      const migration = await execute(
+        migrationCommand.command,
+        migrationCommand.args,
+        { env: safeChildEnvironment, shell: false },
       );
 
       if (migration.code !== 0) {
         suiteExitCode = migration.code;
       } else {
-        const suite = await execute(suiteCommand.command, suiteCommand.args, {
-          env: safeChildEnvironment,
-        });
+        const normalizedSuiteCommand = normalizeNpmInvocation(
+          suiteCommand.command,
+          suiteCommand.args,
+          npmRuntime,
+        );
+        const suite = await execute(
+          normalizedSuiteCommand.command,
+          normalizedSuiteCommand.args,
+          { env: safeChildEnvironment, shell: false },
+        );
         suiteExitCode = suite.code;
       }
     }
@@ -117,7 +162,7 @@ export async function runTestDatabaseSuite({
             '{{json .Config.Labels}}',
             TEST_CONTAINER,
           ],
-          { env },
+          { env, shell: false },
         );
 
         if (inspection.code !== 0) {
@@ -155,7 +200,7 @@ export async function runTestDatabaseSuite({
               '--volumes',
               '--remove-orphans',
             ],
-            { env },
+            { env, shell: false },
           );
 
           if (cleanup.code !== 0) {
