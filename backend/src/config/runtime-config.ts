@@ -30,6 +30,22 @@ const MAX_JWKS_TIMEOUT_MS = 60_000;
 const MAX_JWKS_CACHE_MAX_AGE_MS = 86_400_000;
 const MAX_JWKS_COOLDOWN_MS = 300_000;
 
+// This foundation deliberately supports only the asymmetric algorithm proven
+// end to end by its public-JWKS verification suite. Expand this set only with
+// matching jose/Node runtime and adversarial verification coverage.
+const SUPPORTED_OIDC_VERIFICATION_ALGORITHMS: ReadonlySet<string> = new Set([
+  'RS256',
+]);
+
+export function isSupportedOidcVerificationAlgorithm(
+  algorithm: unknown,
+): algorithm is string {
+  return (
+    typeof algorithm === 'string' &&
+    SUPPORTED_OIDC_VERIFICATION_ALGORITHMS.has(algorithm)
+  );
+}
+
 interface DurationRule {
   readonly minimum: number;
   readonly maximum: number;
@@ -159,6 +175,15 @@ function parseAllowedAlgorithms(value: string): readonly string[] {
   if (algorithms.some((algorithm) => algorithm !== algorithm.trim())) {
     throw new Error(
       'OIDC_ALLOWED_ALGORITHMS must not contain surrounding whitespace',
+    );
+  }
+
+  const unsupportedAlgorithm = algorithms.find(
+    (algorithm) => !isSupportedOidcVerificationAlgorithm(algorithm),
+  );
+  if (unsupportedAlgorithm !== undefined) {
+    throw new Error(
+      `OIDC_ALLOWED_ALGORITHMS contains unsupported algorithm ${unsupportedAlgorithm}`,
     );
   }
 

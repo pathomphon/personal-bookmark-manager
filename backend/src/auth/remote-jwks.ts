@@ -1,6 +1,9 @@
-import { createRemoteJWKSet } from 'jose';
-import type { JWTVerifyGetKey } from 'jose';
-import type { RuntimeConfig } from '../config/runtime-config.js';
+import { createRemoteJWKSet, customFetch } from 'jose';
+import type { FetchImplementation, JWTVerifyGetKey } from 'jose';
+import {
+  isSupportedOidcVerificationAlgorithm,
+  type RuntimeConfig,
+} from '../config/runtime-config.js';
 import {
   AuthenticationRequiredError,
   DependencyUnavailableError,
@@ -21,55 +24,29 @@ const REMOTE_DEPENDENCY_ERROR_CODES = new Set([
   'ERR_JWKS_TIMEOUT',
   'ERR_JWKS_INVALID',
   'ERR_JWK_INVALID',
-  'ERR_JOSE_NOT_SUPPORTED',
   // jose 6.2.4 uses its generic code only for remote non-200 and JSON parse
   // failures in the remote JWKS fetch path.
   'ERR_JOSE_GENERIC',
 ]);
 
-const NODE_NETWORK_ERROR_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ETIMEDOUT',
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-  'UND_ERR_SOCKET',
-]);
-
-function containsRecognizedNetworkCode(error: unknown, depth = 0): boolean {
-  if (depth > 3 || typeof error !== 'object' || error === null) return false;
-  const code = errorCode(error);
-  if (code !== undefined && NODE_NETWORK_ERROR_CODES.has(code)) return true;
-  if (
-    'cause' in error &&
-    containsRecognizedNetworkCode(error.cause, depth + 1)
-  ) {
-    return true;
-  }
-  if (
-    'errors' in error &&
-    Array.isArray(error.errors) &&
-    error.errors.some((item) => containsRecognizedNetworkCode(item, depth + 1))
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function isRemoteDependencyError(error: unknown): boolean {
+function isRemoteDependencyError(
+  error: unknown,
+  protectedAlgorithm: unknown,
+): boolean {
   const code = errorCode(error);
   if (code !== undefined && REMOTE_DEPENDENCY_ERROR_CODES.has(code)) {
+    return true;
+  }
+  if (
+    code === 'ERR_JOSE_NOT_SUPPORTED' &&
+    isSupportedOidcVerificationAlgorithm(protectedAlgorithm)
+  ) {
     return true;
   }
   if (error instanceof DOMException && error.name === 'DataError') {
     return true;
   }
-  return error instanceof TypeError && containsRecognizedNetworkCode(error);
+  return false;
 }
 
 export function wrapTrustedKeyResolver(
@@ -90,7 +67,7 @@ export function wrapTrustedKeyResolver(
         throw new AuthenticationRequiredError();
       }
 
-      if (isRemoteDependencyError(error)) {
+      if (isRemoteDependencyError(error, header.alg)) {
         throw new DependencyUnavailableError();
       }
 
@@ -101,11 +78,21 @@ export function wrapTrustedKeyResolver(
 
 export function createTrustedRemoteJwks(
   config: RuntimeConfig,
+  fetchImplementation: FetchImplementation = globalThis.fetch,
 ): TrustedKeyResolver {
+  const dependencyAwareFetch: FetchImplementation = async (url, options) => {
+    try {
+      return await fetchImplementation(url, options);
+    } catch {
+      throw new DependencyUnavailableError();
+    }
+  };
+
   const resolver = createRemoteJWKSet(new URL(config.oidc.jwksUri), {
     timeoutDuration: config.oidc.jwksTimeoutMs,
     cacheMaxAge: config.oidc.jwksCacheMaxAgeMs,
     cooldownDuration: config.oidc.jwksCooldownMs,
+    [customFetch]: dependencyAwareFetch,
   });
 
   return wrapTrustedKeyResolver(resolver);

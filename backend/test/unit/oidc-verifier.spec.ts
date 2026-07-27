@@ -4,7 +4,7 @@ import {
   SignJWT,
   type JWTVerifyGetKey,
 } from 'jose';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AuthenticationRequiredError,
   DependencyUnavailableError,
@@ -85,9 +85,14 @@ describe('JoseOidcVerifier', () => {
       .setExpirationTime(now + 60)
       .sign(secret);
 
-    await expect(createVerifier().verify(token)).rejects.toBeInstanceOf(
-      AuthenticationRequiredError,
-    );
+    const dependencyResolver = vi.fn(async () => {
+      throw new DependencyUnavailableError();
+    }) as unknown as JWTVerifyGetKey;
+
+    await expect(
+      createVerifier(dependencyResolver).verify(token),
+    ).rejects.toBeInstanceOf(AuthenticationRequiredError);
+    expect(dependencyResolver).not.toHaveBeenCalled();
   });
 
   it.each([

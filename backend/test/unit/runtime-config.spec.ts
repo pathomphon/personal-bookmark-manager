@@ -93,6 +93,28 @@ describe('parseRuntimeConfig', () => {
     expect(() => parseRuntimeConfig(withValue(key, value))).toThrow();
   });
 
+  it('accepts the foundation-supported public-JWKS verification algorithm', () => {
+    expect(
+      parseRuntimeConfig(withValue('OIDC_ALLOWED_ALGORITHMS', 'RS256')).oidc
+        .allowedAlgorithms,
+    ).toEqual(['RS256']);
+  });
+
+  it.each(['HS256', 'none', 'ES256', 'RS512', 'unknown'])(
+    'rejects unsupported OIDC verification algorithm %s',
+    (algorithm) => {
+      expect(() =>
+        parseRuntimeConfig(withValue('OIDC_ALLOWED_ALGORITHMS', algorithm)),
+      ).toThrow();
+    },
+  );
+
+  it('rejects a comma list when any OIDC verification algorithm is unsupported', () => {
+    expect(() =>
+      parseRuntimeConfig(withValue('OIDC_ALLOWED_ALGORITHMS', 'RS256,HS256')),
+    ).toThrow();
+  });
+
   it.each(['OIDC_ISSUER', 'OIDC_JWKS_URI'])(
     'rejects an HTTP %s in production',
     (key) => {

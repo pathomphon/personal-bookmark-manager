@@ -55,7 +55,7 @@ The following sanitized records are copied from the ignored task reports under `
 - Focused auth unit RED recorded 13 failures for broad resolver/verifier mapping and missing correlated boundary logging; GREEN ended at 11 unit files / 140 tests.
 - A deliberate boundary mutation made the loopback AppModule E2E matrix fail 5 correlation cases; restoration made 24 selected cases pass with 6 unrelated cases skipped.
 - Full pre-commit checks passed: 11 unit files / 140 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests. Both guarded database runs removed their exact-label test container, volume, and network.
-- Read-only review then exercised installed `jose@6.2.4` with malformed RSA key material and observed `DataError: Invalid keyData`; the focused RED had 2 failures for that shape and `ERR_JOSE_NOT_SUPPORTED`. After the narrow malformed-JWKS mapping, `npm test --workspace backend -- remote-jwks.spec.ts` passed 11 unit files / 143 tests while an `OperationError` sentinel still rethrew unchanged.
+- Read-only review then exercised installed `jose@6.2.4` with incomplete RSA key material and observed `DataError: Invalid keyData`; the focused RED had one failure for that actual path and one distinct failure for a synthetic `ERR_JOSE_NOT_SUPPORTED` coded-error row. The synthetic row did not prove jose emitted that code for malformed key material. After the narrow malformed-JWKS mapping, `npm test --workspace backend -- remote-jwks.spec.ts` passed 11 unit files / 143 tests while an `OperationError` sentinel still rethrew unchanged.
 - The post-review pre-commit `npm run verify` exited 0: format, lint, typecheck, build, 11 unit files / 143 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests. Both guarded runs again removed their exact-label container, volume, and network.
 
 ## Exact hardened tested-commit evidence
@@ -63,3 +63,10 @@ The following sanitized records are copied from the ignored task reports under `
 At clean commit `bd95bbb3b07c39e6fd928a2b4fe3f4fb9f8c2351`, the genuine literal sequence `npm ci`, `npm run verify`, and `npm run test:e2e` completed at `2026-07-27T10:40:11Z`. `npm ci` installed 412 packages and generated Prisma; root verify passed format, lint, typecheck, build, 11 unit files / 143 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests; the separate exact E2E rerun passed 30 tests. Immediate SHA comparison was unchanged, tracked status was clean, and read-only label queries returned no E2E container, volume, or network.
 
 npm also reported 4 audit findings (1 moderate, 3 high) and pending install-script allowlist notices for two Prisma packages. Those are recorded rather than altered because dependency maintenance was outside this fix wave. GitHub Actions, real-tenant discovery, and real access-token inspection were not run. Owner CRUD privacy remains not implemented.
+
+## Narrow OIDC taxonomy correction before final evidence
+
+- The final focused RED was 17 failed / 141 passed (158 total), covering unsupported startup algorithms, fetch-origin classification, direct-resolver sentinel preservation, and the asymmetric invariant around `ERR_JOSE_NOT_SUPPORTED`. GREEN was 11 unit files / 158 tests.
+- The actual installed-`jose@6.2.4` `JOSENotSupported` evidence now comes from a valid RS256 public JWK carrying unsupported RSA `oth` data in the named `remote-jwks.spec.ts` case. The incomplete-key `DataError` evidence and synthetic coded-error taxonomy rows are described separately.
+- No-network custom-fetch tests cover timeout, refusal, and `CERT_HAS_EXPIRED` without preserving transport details. A real HS256 JWT test confirms the server allowlist rejects the token before dependency resolution.
+- The guarded AppModule E2E check passed 30 tests. Full pre-commit verify passed format, lint, typecheck, build, 158 unit tests, 2 integration tests, and 30 E2E tests, with exact-label cleanup after both database suites.
