@@ -158,3 +158,37 @@ Result:
 - GitHub Actions: not run; this record claims local commands only.
 
 The SHA immediately before and after verification was identical, tracked status remained clean, and read-only Docker label queries found no matching E2E container, volume, or network after the final guarded run.
+
+### Final OIDC taxonomy verification record
+
+Verified at commit: `349344c9755303d3c97061b32ff486449734a348`
+
+Tested at UTC: `2026-07-27T12:13:44Z`
+
+API contract revision: RS256-only startup invariant and fetch-origin JWKS dependency taxonomy at the tested commit.
+
+Commands:
+
+```text
+npm ci
+npm run verify
+npm run test:e2e
+```
+
+Result:
+
+- Clean install: passed (exit 0; 412 packages installed; Prisma client generated). npm again reported 4 audit findings (1 moderate, 3 high) and the two pending Prisma install-script allowlist notices; no dependency mutation or audit fix was authorized.
+- Format, lint, typecheck, and build: passed within the exact root `npm run verify` sequence.
+- Unit: passed (11 files / 158 tests). Runtime-config tests accept the foundation's supported `RS256` value and reject `HS256`, `none`, `ES256`, `RS512`, unknown, and mixed comma-list values.
+- Fetch-origin taxonomy: passed. No-network production `customFetch` tests cover timeout, `ECONNREFUSED`, and `CERT_HAS_EXPIRED` rejection without retaining raw detail; the same nested-code `TypeError` thrown directly by a resolver is preserved unchanged.
+- Installed-jose taxonomy: passed. The named RSA `oth` test observed real installed-`jose@6.2.4` `JOSENotSupported` / `ERR_JOSE_NOT_SUPPORTED` before the production wrapper mapped it to dependency unavailable. The actual incomplete-RSA `DataError` case remains separate, and synthetic coded-error rows are claimed only as taxonomy-contract tests.
+- Algorithm-before-resolver proof: passed. A real HS256 JWT outside the configured allowlist produced authentication failure without invoking the dependency resolver; the real AppModule adversarial matrix retained its unsupported-algorithm 401 case.
+- Correlated logging boundary: passed in the unchanged guard/AppModule coverage: a dependency 503 emits exactly one sanitized `{category, correlationId}` event and matching server-generated response header, while credential 401 and unexpected 500 paths emit neither.
+- Integration: passed (1 file / 2 tests) through the guarded disposable PostgreSQL lifecycle.
+- Authentication E2E: passed within verify (1 file / 30 tests), followed by a separate guarded 30-test E2E pass.
+- Cleanup: passed. The guarded verification and separate E2E run removed their exact-label test resources; final read-only project-label queries returned no container, volume, or network.
+- Exact-SHA check: the SHA before `npm ci` and after the separate E2E run was `349344c9755303d3c97061b32ff486449734a348`; tracked status was clean.
+- Owner CRUD privacy: not implemented in this phase.
+- Discovery inspection: not run — real-tenant OIDC runtime configuration was not supplied.
+- Real access-token inspection: not run — `OIDC_SMOKE_ACCESS_TOKEN` was not supplied; no ID token was substituted.
+- GitHub Actions: not run; this record claims local commands only.
