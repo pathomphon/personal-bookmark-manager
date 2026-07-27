@@ -6,7 +6,12 @@
     "build": "tsc -p tsconfig.build.json",
     "format:check": "prettier --check src test *.ts *.json",
     "lint": "eslint src test --max-warnings=0",
-    "test": "vitest run --config vitest.config.ts",
+    "postinstall": "prisma generate",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:validate": "prisma validate",
+    "test": "vitest run --config vitest.config.ts test/unit",
+    "test:integration:raw": "vitest run --config vitest.config.ts test/integration",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
