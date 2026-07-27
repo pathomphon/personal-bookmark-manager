@@ -47,11 +47,6 @@ export interface OidcInspectionDependencies {
   readonly verifier?: OidcVerifier;
 }
 
-interface JsonResponse {
-  readonly ok: boolean;
-  json(): Promise<unknown>;
-}
-
 interface VerifiedTokenObservation {
   readonly status: 'verified';
   readonly header: {
@@ -69,14 +64,40 @@ interface VerifiedTokenObservation {
   };
 }
 
+const MAX_JSON_BODY_BYTES = 256 * 1024;
+const MAX_DISCOVERY_VALUES = 32;
+const MAX_JWKS_SUMMARIES = 32;
+const MAX_OBSERVATION_STRING_LENGTH = 256;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function observationString(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_OBSERVATION_STRING_LENGTH
+    ? value
+    : undefined;
+}
+
 function strings(value: unknown): readonly string[] {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === 'string')
-    : [];
+  if (!Array.isArray(value)) return [];
+
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const valueItem of value) {
+    const safeValue = observationString(valueItem);
+    if (
+      safeValue !== undefined &&
+      !seen.has(safeValue) &&
+      result.length < MAX_DISCOVERY_VALUES
+    ) {
+      seen.add(safeValue);
+      result.push(safeValue);
+    }
+  }
+  return result;
 }
 
 function present(value: unknown): boolean {
@@ -98,13 +119,45 @@ async function fetchJson(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = (await fetchFn(url, {
+    const response = await fetchFn(url, {
       method: 'GET',
       headers: { accept: 'application/json' },
       signal: controller.signal,
-    })) as JsonResponse;
+    });
     if (!response.ok) return undefined;
-    return await response.json();
+    const contentLength = response.headers.get('content-length');
+    if (
+      contentLength !== null &&
+      /^\d+$/.test(contentLength) &&
+      Number(contentLength) > MAX_JSON_BODY_BYTES
+    ) {
+      await response.body?.cancel();
+      return undefined;
+    }
+
+    const reader = response.body?.getReader();
+    if (reader === undefined) return undefined;
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        await reader.cancel();
+        return undefined;
+      }
+      chunks.push(value);
+    }
+
+    const body = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(body)) as unknown;
   } catch {
     return undefined;
   } finally {
@@ -138,16 +191,33 @@ function inspectJwks(document: unknown): OidcInspectionReport['jwks'] {
   }
 
   const keys = document.keys.flatMap((key) => {
-    if (!isRecord(key) || typeof key.kty !== 'string') return [];
+    if (!isRecord(key)) return [];
+    const kty = observationString(key.kty);
+    if (kty === undefined) return [];
+    const kid = key.kid === undefined ? undefined : observationString(key.kid);
+    const alg = key.alg === undefined ? undefined : observationString(key.alg);
+    if (
+      (key.kid !== undefined && kid === undefined) ||
+      (key.alg !== undefined && alg === undefined)
+    ) {
+      return [];
+    }
     const summary: { kid?: string; kty: string; alg?: string } = {
-      kty: key.kty,
+      kty,
     };
-    if (typeof key.kid === 'string') summary.kid = key.kid;
-    if (typeof key.alg === 'string') summary.alg = key.alg;
+    if (kid !== undefined) summary.kid = kid;
+    if (alg !== undefined) summary.alg = alg;
     return [summary];
   });
+  const seen = new Set<string>();
+  const summaries = keys.filter((key) => {
+    const fingerprint = `${key.kty}\u0000${key.kid ?? ''}\u0000${key.alg ?? ''}`;
+    if (seen.has(fingerprint) || seen.size >= MAX_JWKS_SUMMARIES) return false;
+    seen.add(fingerprint);
+    return true;
+  });
 
-  return { retrieval: 'success', keys };
+  return { retrieval: 'success', keys: summaries };
 }
 
 function productionVerifier(config: RuntimeConfig): OidcVerifier {
@@ -167,12 +237,14 @@ function inspectVerifiedToken(
   const audienceMatches =
     audience === config.oidc.audience ||
     (Array.isArray(audience) && audience.includes(config.oidc.audience));
+  const typ = observationString(header.typ);
+  const alg = observationString(header.alg);
 
   return {
     status: 'verified',
     header: {
-      ...(typeof header.typ === 'string' ? { typ: header.typ } : {}),
-      ...(typeof header.alg === 'string' ? { alg: header.alg } : {}),
+      ...(typ !== undefined ? { typ } : {}),
+      ...(alg !== undefined ? { alg } : {}),
       kidPresent: typeof header.kid === 'string' && header.kid.length > 0,
     },
     claims: {

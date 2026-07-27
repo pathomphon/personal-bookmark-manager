@@ -53,6 +53,28 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function chunkedResponse(
+  chunks: readonly Uint8Array[],
+  contentLength?: string,
+): { readonly response: Response; readonly wasCancelled: () => boolean } {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  return {
+    response: new Response(body, {
+      headers:
+        contentLength === undefined ? {} : { 'content-length': contentLength },
+    }),
+    wasCancelled: () => cancelled,
+  };
+}
+
 function successfulFetch(): typeof fetch {
   return vi.fn(async (input: URL | RequestInfo) => {
     const url = input.toString();
@@ -240,7 +262,107 @@ describe('inspectOidc', () => {
     });
   });
 
-  it('activates the built command without accepting configuration through argv', async () => {
+  it('rejects deceptive chunked discovery data above the body limit without outputting it', async () => {
+    const sensitiveBody = JSON.stringify({
+      issuer,
+      response_types_supported: ['oversized-discovery-secret'],
+      padding: 'x'.repeat(262_144),
+    });
+    const oversizedDiscovery = chunkedResponse(
+      [new TextEncoder().encode(sensitiveBody)],
+      '1',
+    );
+    const report = await inspectOidc(
+      config,
+      {},
+      {
+        fetch: vi.fn(async (input: URL | RequestInfo) =>
+          input.toString().endsWith('/.well-known/openid-configuration')
+            ? oversizedDiscovery.response
+            : jsonResponse({ keys: [] }),
+        ) as unknown as typeof fetch,
+        now: () => new Date(0),
+      },
+    );
+
+    expect(oversizedDiscovery.wasCancelled()).toBe(true);
+    expect(report.discovery.responseTypesSupported).toEqual([]);
+    expect(JSON.stringify(report)).not.toContain('oversized-discovery-secret');
+  });
+
+  it('rejects absent-length chunked JWKS data above the body limit without outputting it', async () => {
+    const sensitiveBody = JSON.stringify({
+      keys: [{ kty: 'RSA', kid: 'oversized-jwks-secret' }],
+      padding: 'x'.repeat(262_144),
+    });
+    const oversizedJwks = chunkedResponse([
+      new TextEncoder().encode(sensitiveBody),
+    ]);
+    const report = await inspectOidc(
+      config,
+      {},
+      {
+        fetch: vi.fn(async (input: URL | RequestInfo) =>
+          input.toString() === config.oidc.jwksUri
+            ? oversizedJwks.response
+            : jsonResponse({ issuer, jwks_uri: config.oidc.jwksUri }),
+        ) as unknown as typeof fetch,
+        now: () => new Date(0),
+      },
+    );
+
+    expect(oversizedJwks.wasCancelled()).toBe(true);
+    expect(report.jwks).toEqual({ retrieval: 'failed', keys: [] });
+    expect(JSON.stringify(report)).not.toContain('oversized-jwks-secret');
+  });
+
+  it('deduplicates and caps discovery and JWKS summaries without partial oversized strings', async () => {
+    const discoveryValues = Array.from(
+      { length: 32 },
+      (_value, index) => `type-${index}`,
+    );
+    const keySummaries = Array.from({ length: 32 }, (_value, index) => ({
+      kty: 'RSA',
+      kid: `kid-${index}`,
+      alg: 'RS256',
+    }));
+    const report = await inspectOidc(
+      config,
+      {},
+      {
+        fetch: vi.fn(async (input: URL | RequestInfo) => {
+          if (input.toString().endsWith('/.well-known/openid-configuration')) {
+            return jsonResponse({
+              issuer,
+              jwks_uri: config.oidc.jwksUri,
+              response_types_supported: [
+                ...discoveryValues,
+                'type-0',
+                'past-the-limit',
+                'x'.repeat(257),
+              ],
+            });
+          }
+          return jsonResponse({
+            keys: [
+              ...keySummaries,
+              keySummaries[0],
+              { kty: 'RSA', kid: 'past-the-limit', alg: 'RS256' },
+              { kty: 'RSA', kid: 'x'.repeat(257), alg: 'RS256' },
+            ],
+          });
+        }) as unknown as typeof fetch,
+        now: () => new Date(0),
+      },
+    );
+
+    expect(report.discovery.responseTypesSupported).toEqual(discoveryValues);
+    expect(report.jwks.keys).toEqual(keySummaries);
+    expect(JSON.stringify(report)).not.toContain('past-the-limit');
+    expect(JSON.stringify(report)).not.toContain('x'.repeat(257));
+  });
+
+  async function runCompiledCli(arguments_: readonly string[]) {
     let result: {
       readonly code?: number;
       readonly stdout?: string;
@@ -249,6 +371,7 @@ describe('inspectOidc', () => {
     try {
       const success = await execFileAsync(process.execPath, [
         'dist/oidc/inspect-oidc.js',
+        ...arguments_,
       ]);
       result = { code: 0, ...success };
     } catch (error) {
@@ -258,6 +381,21 @@ describe('inspectOidc', () => {
         readonly stderr?: string;
       };
     }
+    return result;
+  }
+
+  it('rejects a harmless CLI argument before examining runtime configuration', async () => {
+    const result = await runCompiledCli(['--safe-test']);
+
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe(
+      'OIDC inspection does not accept command-line arguments.\n',
+    );
+  });
+
+  it('reports missing runtime configuration when invoked without arguments', async () => {
+    const result = await runCompiledCli([]);
 
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');

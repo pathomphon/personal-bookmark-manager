@@ -25,9 +25,14 @@ On success it returns exactly `200 {"subject":"<verified access-token sub>"}`. Q
 
 | Condition | Status | Body |
 | --- | ---: | --- |
-| Missing, malformed, invalid, expired, wrong issuer/audience, unsupported-algorithm, or unknown-key access token | 401 | `{ "statusCode": 401, "code": "AUTHENTICATION_REQUIRED", "message": "Authentication required" }` |
-| Trusted JWKS timeout, connection failure, malformed response, or non-success response | 503 | `{ "statusCode": 503, "code": "SERVICE_UNAVAILABLE", "message": "Service temporarily unavailable" }` |
-| PostgreSQL failure while checking health | 503 | `{ "statusCode": 503, "code": "SERVICE_UNAVAILABLE", "message": "Service temporarily unavailable" }` |
+| Missing Bearer credential | 401 | `{ "statusCode": 401, "code": "AUTHENTICATION_REQUIRED", "message": "Authentication required" }` |
+| Invalid Bearer format | 401 | `{ "statusCode": 401, "code": "AUTHENTICATION_REQUIRED", "message": "Authentication required" }` |
+| Malformed or expired access token | 401 | `{ "statusCode": 401, "code": "AUTHENTICATION_REQUIRED", "message": "Authentication required" }` |
+| Wrong issuer, audience, or algorithm | 401 | `{ "statusCode": 401, "code": "AUTHENTICATION_REQUIRED", "message": "Authentication required" }` |
+| Invalid or empty verified subject | 401 | `{ "statusCode": 401, "code": "AUTHENTICATION_REQUIRED", "message": "Authentication required" }` |
+| Trusted JWKS unavailable (timeout, refusal, malformed response, or HTTP failure) | 503 | `{ "statusCode": 503, "code": "SERVICE_UNAVAILABLE", "message": "Service temporarily unavailable" }` |
+| PostgreSQL unavailable while checking health | 503 | `{ "statusCode": 503, "code": "SERVICE_UNAVAILABLE", "message": "Service temporarily unavailable" }` |
+| Unexpected application failure | 500 | Framework generic internal-server-error response; no authentication or dependency detail is promised |
 
 Unexpected application errors retain the framework’s normal 500 behavior and are not a public authentication contract.
 
@@ -41,32 +46,49 @@ PostgreSQL and OIDC are isolated dependencies: database unavailability affects `
 
 `npm run oidc:inspect` produces only discovery comparison booleans, approved discovery metadata strings, `kid`/`kty`/`alg` JWKS summaries, and post-verification token type/comparison booleans. It never accepts a token argument, fetches a discovery-advertised JWKS URI, prints a compact token, subject, personal claim, private-key material, password, or fetch/JOSE diagnostic.
 
-## Foundation checklist matrix
+## Traceable test matrix
 
-| Area | Evidence in this foundation | State |
-| --- | --- | --- |
-| Workspace/toolchain | Node 24, npm workspace, ESM TypeScript | implemented |
-| Runtime configuration | strict PostgreSQL/OIDC validation and HTTPS/loopback policy | implemented |
-| Test database safety | target and Docker-label validation before reset/cleanup | implemented |
-| Persistence | Prisma 7 PostgreSQL adapter, migrations, readiness query | implemented |
-| Authentication | global guard, strict Bearer parsing, verified access-token subject | implemented |
-| JWKS resilience | timeout/dependency classification, cache, cooldown, rotation tests | implemented |
-| Public health | generic PostgreSQL readiness only | implemented |
-| Identity endpoint | `GET /me` returns only verified subject | implemented |
-| Safe OIDC inspection | trusted discovery/JWKS observations and optional verified access-token report | implemented |
-| Owner CRUD privacy | Owner CRUD privacy not implemented in this phase | deferred |
+| Scenario | Command / suite | Expected status or outcome | Current evidence state |
+| --- | --- | --- | --- |
+| Runtime config validation: environment, PostgreSQL URL, issuer/JWKS HTTPS-or-loopback policy, algorithms, durations | `npm test --workspace backend -- runtime-config.spec.ts` | valid config parses; invalid configuration rejects without normalization | not run in this evidence record |
+| `/health` is public and PostgreSQL failure is redacted | `npm run test:e2e` (`foundation.e2e-spec.ts`) | `200 {"status":"ok"}` when ready; generic 503 without database detail when unavailable | not run: Docker E2E environment unavailable |
+| Missing Bearer credential | `npm test --workspace backend -- bearer-token.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Basic, empty, extra-segment, comma-joined, or multiple Bearer credentials | `npm test --workspace backend -- bearer-token.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Malformed compact token and invalid signature | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Unsupported or server-disallowed algorithm | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Wrong exact issuer | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Wrong configured audience | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Missing or expired `exp` | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Future `nbf` | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Missing, invalid, future, or too-old `iat` | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Missing or empty `sub` | `npm test --workspace backend -- oidc-verifier.spec.ts` and `npm run test:e2e` | uniform 401 contract | not run in this evidence record |
+| Valid `/me` subject and client identity-override resistance | `npm run test:e2e` | `200` returns only verified subject; query/header/body owner-like values do not override it | not run: Docker E2E environment unavailable |
+| PostgreSQL unavailable while `/me` has a valid token | `npm run test:e2e` | `/health` is 503 while `/me` remains 200 | not run: Docker E2E environment unavailable |
+| Unknown JWKS `kid` | `npm test --workspace backend -- remote-jwks.spec.ts` and `npm run test:e2e` | credential classification and uniform 401 | not run in this evidence record |
+| JWKS timeout, refused listener, malformed body, and HTTP 500 | `npm test --workspace backend -- remote-jwks.spec.ts` and `npm run test:e2e` | sanitized 503 dependency contract | not run in this evidence record |
+| Cached-key outage before and after cache expiry | `npm run test:e2e` | cached matching key succeeds before expiry; refresh-needed outage is 503 after expiry | not run: Docker E2E environment unavailable |
+| Cooldown and key rotation | `npm run test:e2e` | rotated key is unavailable during cooldown then verifies after eligible refresh | not run: Docker E2E environment unavailable |
+| Inspector verified, failed, not-run, token redaction, and bounded streamed remote-data handling | `npm test --workspace backend -- inspect-oidc.spec.ts` | sanitized report only; oversized/malformed remote data yields empty/failed observations | passed: focused inspector suite |
+| E2E destructive target and Docker-label safety | `npm test --workspace backend -- test-database-runner.spec.ts` | unsafe target or label is rejected before reset/cleanup | not run in this evidence record |
+| Owner CRUD privacy | future owner CRUD suite | pending; Owner CRUD privacy not implemented in this phase | pending |
 
 ## Verification evidence
 
 Verified at commit: not run
 
-- `npm test --workspace backend -- inspect-oidc.spec.ts` — passed: safe inspection report unit tests (synthetic discovery, trusted JWKS, verified-token, no-token, failed dependency/token, and scalar/array audience cases).
-- `npm test --workspace backend` — not run for this documentation record; task-level verification must be rerun from the final commit.
-- `npm run lint` — not run for this documentation record; task-level verification must be rerun from the final commit.
-- `npm run format:check` — not run for this documentation record; task-level verification must be rerun from the final commit.
-- `npm run typecheck` — not run for this documentation record; task-level verification must be rerun from the final commit.
-- `npm run build` — not run for this documentation record; task-level verification must be rerun from the final commit.
-- `npm run test:e2e` — not run: requires the explicit disposable PostgreSQL Docker safety configuration and is not evidence for this documentation task.
-- Owner CRUD privacy — not implemented in this phase.
-- Discovery inspection (`npm run oidc:inspect`) — not run: required OIDC runtime configuration is absent from this environment.
-- Real access-token inspection — not run: `OIDC_SMOKE_ACCESS_TOKEN` is absent from this environment; no ID token was substituted.
+Command: `npm test --workspace backend -- inspect-oidc.spec.ts`
+
+Result:
+
+- Safe inspection report unit tests: passed (synthetic discovery/JWKS, verified/failed/not-run token, scalar/array audience, redaction, streamed body limits, deterministic caps, and CLI argument rejection).
+
+Command: `npm run test:e2e`
+
+Result:
+
+- Authentication E2E: not run — explicit disposable PostgreSQL Docker configuration was not supplied for this record.
+- JWKS dependency cases: not run — explicit disposable PostgreSQL Docker configuration was not supplied for this record.
+- Health dependency isolation: not run — explicit disposable PostgreSQL Docker configuration was not supplied for this record.
+- Owner CRUD privacy: not implemented in this phase.
+- Discovery inspection: not run — required OIDC runtime configuration is absent from this environment.
+- Real access-token inspection: not run — `OIDC_SMOKE_ACCESS_TOKEN` is absent; no ID token was substituted.
