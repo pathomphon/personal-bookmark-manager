@@ -237,13 +237,16 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
       async (server: LoopbackJwksServer) => `Bearer ${await server.sign('')}`,
     ],
   ])('returns the uniform 401 body for %s', async (_caseName, makeHeader) => {
+    const warn = vi.spyOn(Logger.prototype, 'warn');
     const response = await identityResponse(await makeHeader(jwksServer!));
 
     expect(response.status).toBe(401);
     expect(response.body).toEqual(authenticationRequired);
+    expect(warn.mock.calls).toEqual([]);
   });
 
   it('treats an unknown kid from a normal JWKS response as authentication failure', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn');
     const token = await jwksServer!.sign(E2E_SUBJECTS.alice, {
       kid: 'unknown-kid',
     });
@@ -253,6 +256,7 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     expect(response.body).toEqual(authenticationRequired);
     // jose performs its normal unknown-kid retry after a successful initial load.
     expect(jwksServer!.requestCount).toBe(2);
+    expect(warn.mock.calls).toEqual([]);
   });
 
   it.each([
@@ -269,23 +273,11 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
       const token = await jwksServer!.sign();
 
       const response = await identityResponse(`Bearer ${token}`);
-      const observed = JSON.stringify({
-        body: response.body,
-        logs: warn.mock.calls,
-      });
 
       expect(response.status).toBe(503);
       expect(response.body).toEqual(serviceUnavailable);
       expect(jwksServer!.requestCount).toBe(1);
-      expect(warn.mock.calls.map(([category]) => category)).toEqual([
-        'oidc_jwks_dependency_unavailable',
-      ]);
-      expect(observed).not.toContain(token);
-      expect(observed).not.toContain(E2E_SUBJECTS.alice);
-      expect(observed).not.toContain(jwksServer!.publicJwk.n!);
-      expect(observed).not.toMatch(
-        /ERR_JWKS|JOSEError|fetch failed|timeout duration|SyntaxError/i,
-      );
+      expect(warn.mock.calls).toEqual([['oidc_jwks_dependency_unavailable']]);
     },
   );
 
@@ -297,23 +289,11 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     const token = await jwksServer!.sign();
 
     const response = await identityResponse(`Bearer ${token}`);
-    const observed = JSON.stringify({
-      body: response.body,
-      logs: warn.mock.calls,
-    });
 
     expect(response.status).toBe(503);
     expect(response.body).toEqual(serviceUnavailable);
     expect(jwksServer!.requestCount).toBe(0);
-    expect(warn.mock.calls.map(([category]) => category)).toEqual([
-      'oidc_jwks_dependency_unavailable',
-    ]);
-    expect(observed).not.toContain(token);
-    expect(observed).not.toContain(E2E_SUBJECTS.alice);
-    expect(observed).not.toContain(jwksServer!.publicJwk.n!);
-    expect(observed).not.toMatch(
-      /ERR_JWKS|JOSEError|fetch failed|ECONNREFUSED|connect ECONNREFUSED/i,
-    );
+    expect(warn.mock.calls).toEqual([['oidc_jwks_dependency_unavailable']]);
   });
 
   it('uses a cached matching key during an outage and refreshes after expiry', async () => {
@@ -321,21 +301,25 @@ describe('OIDC credential and JWKS adversarial matrix', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
     await startApp({ jwksCacheMaxAgeMs: 100, jwksTimeoutMs: 25 });
+    const warn = vi.spyOn(Logger.prototype, 'warn');
     const token = await jwksServer!.sign();
 
     expect((await identityResponse(`Bearer ${token}`)).status).toBe(200);
     expect(jwksServer!.requestCount).toBe(1);
-    await jwksServer!.stop();
+    expect(warn.mock.calls).toEqual([]);
+    jwksServer!.setResponseMode('timeout');
 
     vi.setSystemTime(new Date('2030-01-01T00:00:00.050Z'));
     expect((await identityResponse(`Bearer ${token}`)).status).toBe(200);
     expect(jwksServer!.requestCount).toBe(1);
+    expect(warn.mock.calls).toEqual([]);
 
     vi.setSystemTime(new Date('2030-01-01T00:00:00.101Z'));
     const afterExpiry = await identityResponse(`Bearer ${token}`);
     expect(afterExpiry.status).toBe(503);
     expect(afterExpiry.body).toEqual(serviceUnavailable);
-    expect(jwksServer!.requestCount).toBe(1);
+    expect(jwksServer!.requestCount).toBe(2);
+    expect(warn.mock.calls).toEqual([['oidc_jwks_dependency_unavailable']]);
   });
 
   it('does not refetch a rotated kid during cooldown, then verifies it after refresh', async () => {
