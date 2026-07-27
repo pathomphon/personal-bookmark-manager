@@ -129,7 +129,7 @@ zod@4.4.3
 Pin these development packages:
 
 ```text
-@eslint/js@10.8.0
+@eslint/js@10.0.1
 @nestjs/testing@11.1.28
 @types/node@24.13.3
 @types/pg@8.20.0
@@ -151,7 +151,7 @@ Run:
 
 ```powershell
 npm install --workspace backend @nestjs/common@11.1.28 @nestjs/core@11.1.28 @nestjs/platform-express@11.1.28 @prisma/adapter-pg@7.9.0 @prisma/client@7.9.0 jose@6.2.4 pg@8.22.0 reflect-metadata@0.2.2 rxjs@7.8.2 zod@4.4.3
-npm install --workspace backend --save-dev @eslint/js@10.8.0 @nestjs/testing@11.1.28 @types/node@24.13.3 @types/pg@8.20.0 @types/supertest@7.2.1 eslint@10.8.0 prettier@3.9.6 prisma@7.9.0 supertest@7.2.2 typescript@6.0.3 typescript-eslint@8.65.0 vitest@4.1.10
+npm install --workspace backend --save-dev @eslint/js@10.0.1 @nestjs/testing@11.1.28 @types/node@24.13.3 @types/pg@8.20.0 @types/supertest@7.2.1 eslint@10.8.0 prettier@3.9.6 prisma@7.9.0 supertest@7.2.2 typescript@6.0.3 typescript-eslint@8.65.0 vitest@4.1.10
 ```
 
 Expected: `package-lock.json` is created, all pinned packages resolve, and npm reports no incompatible engine error.
