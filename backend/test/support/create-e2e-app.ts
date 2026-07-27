@@ -16,9 +16,16 @@ export interface E2eApplication {
   close(): Promise<void>;
 }
 
+export interface E2eOidcTiming {
+  readonly jwksTimeoutMs?: number;
+  readonly jwksCacheMaxAgeMs?: number;
+  readonly jwksCooldownMs?: number;
+}
+
 export async function createE2eApp(
   jwksServer: LoopbackJwksServer,
   databaseUrl: string,
+  timing: E2eOidcTiming = {},
 ): Promise<E2eApplication> {
   const runtimeConfig: RuntimeConfig = {
     nodeEnv: 'test',
@@ -30,9 +37,10 @@ export async function createE2eApp(
       allowedAlgorithms: ['RS256'],
       maxTokenAgeSeconds: 300,
       clockToleranceSeconds: 0,
-      jwksTimeoutMs: 1000,
-      jwksCacheMaxAgeMs: 1000,
-      jwksCooldownMs: 0,
+      // Short values are injected only for E2E cache/cooldown boundaries.
+      jwksTimeoutMs: timing.jwksTimeoutMs ?? 1000,
+      jwksCacheMaxAgeMs: timing.jwksCacheMaxAgeMs ?? 1000,
+      jwksCooldownMs: timing.jwksCooldownMs ?? 0,
     },
   };
 
