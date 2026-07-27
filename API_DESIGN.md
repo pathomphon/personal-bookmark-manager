@@ -65,6 +65,7 @@ PostgreSQL and OIDC are isolated dependencies: database unavailability affects `
 | Valid `/me` subject and client identity-override resistance | `npm run test:e2e` | `200` returns only verified subject; query/header/body owner-like values do not override it | not run: Docker E2E environment unavailable |
 | PostgreSQL unavailable while `/me` has a valid token | `npm run test:e2e` | `/health` is 503 while `/me` remains 200 | not run: Docker E2E environment unavailable |
 | Unknown JWKS `kid` | `npm test --workspace backend -- remote-jwks.spec.ts` and `npm run test:e2e` | credential classification and uniform 401 | not run in this evidence record |
+| Missing protected-header `kid`, blank/whitespace `kid`, or multiple matching trusted keys | `npm test --workspace backend -- remote-jwks.spec.ts` | each has the exact uniform 401 credential contract | not run in this evidence record |
 | JWKS timeout, refused listener, malformed body, and HTTP 500 | `npm test --workspace backend -- remote-jwks.spec.ts` and `npm run test:e2e` | sanitized 503 dependency contract | not run in this evidence record |
 | Cached-key outage before and after cache expiry | `npm run test:e2e` | cached matching key succeeds before expiry; refresh-needed outage is 503 after expiry | not run: Docker E2E environment unavailable |
 | Cooldown and key rotation | `npm run test:e2e` | rotated key is unavailable during cooldown then verifies after eligible refresh | not run: Docker E2E environment unavailable |

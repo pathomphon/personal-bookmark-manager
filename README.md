@@ -24,6 +24,10 @@ npm run build
 npm test
 ```
 
+The backend `pretest` lifecycle runs its TypeScript build before every backend
+unit invocation, so the compiled OIDC inspection CLI test is self-proving from
+a clean checkout.
+
 The E2E runner owns an isolated Docker PostgreSQL lifecycle. It requires these explicit safeguards before it can reset its target:
 
 ```powershell

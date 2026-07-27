@@ -75,6 +75,43 @@ function chunkedResponse(
   };
 }
 
+function unreadResponse(
+  body: Uint8Array,
+  contentLength: string,
+): {
+  readonly response: Response;
+  readonly readCount: () => number;
+  readonly wasCancelled: () => boolean;
+} {
+  let reads = 0;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(body);
+      controller.close();
+    },
+  });
+  const instrumentedBody = {
+    getReader() {
+      reads += 1;
+      return stream.getReader();
+    },
+    cancel() {
+      cancelled = true;
+      return stream.cancel();
+    },
+  } as unknown as ReadableStream<Uint8Array>;
+  return {
+    response: {
+      ok: true,
+      headers: new Headers({ 'content-length': contentLength }),
+      body: instrumentedBody,
+    } as Response,
+    readCount: () => reads,
+    wasCancelled: () => cancelled,
+  };
+}
+
 function successfulFetch(): typeof fetch {
   return vi.fn(async (input: URL | RequestInfo) => {
     const url = input.toString();
@@ -314,6 +351,29 @@ describe('inspectOidc', () => {
     expect(oversizedJwks.wasCancelled()).toBe(true);
     expect(report.jwks).toEqual({ retrieval: 'failed', keys: [] });
     expect(JSON.stringify(report)).not.toContain('oversized-jwks-secret');
+  });
+
+  it('cancels a valid oversized Content-Length response before reading its stream', async () => {
+    const oversizedDiscovery = unreadResponse(
+      new TextEncoder().encode('{"issuer":"unread-sensitive-value"}'),
+      '262145',
+    );
+    const report = await inspectOidc(
+      config,
+      {},
+      {
+        fetch: vi.fn(async (input: URL | RequestInfo) =>
+          input.toString().endsWith('/.well-known/openid-configuration')
+            ? oversizedDiscovery.response
+            : jsonResponse({ keys: [] }),
+        ) as unknown as typeof fetch,
+        now: () => new Date(0),
+      },
+    );
+
+    expect(oversizedDiscovery.readCount()).toBe(0);
+    expect(oversizedDiscovery.wasCancelled()).toBe(true);
+    expect(JSON.stringify(report)).not.toContain('unread-sensitive-value');
   });
 
   it('deduplicates and caps discovery and JWKS summaries without partial oversized strings', async () => {
