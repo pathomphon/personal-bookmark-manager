@@ -54,47 +54,58 @@ export async function runTestDatabaseSuite({
   execute = executeChild,
   logger = console,
 }) {
-  let started = false;
+  let startAttempted = false;
+  let startExitCode;
+  let startThrew = false;
   let suiteExitCode = 1;
 
   try {
     validateTestDatabaseTarget(env);
-    const start = await execute(
-      'docker',
-      [
-        'compose',
-        '--project-name',
-        COMPOSE_PROJECT,
-        'up',
-        '--detach',
-        '--wait',
-        TEST_SERVICE,
-      ],
-      { env },
-    );
-
-    if (start.code !== 0) {
-      return start.code;
+    startAttempted = true;
+    let start;
+    try {
+      start = await execute(
+        'docker',
+        [
+          'compose',
+          '--project-name',
+          COMPOSE_PROJECT,
+          'up',
+          '--detach',
+          '--wait',
+          TEST_SERVICE,
+        ],
+        { env },
+      );
+    } catch (error) {
+      startThrew = true;
+      throw error;
     }
 
-    started = true;
-    const safeChildEnvironment = childEnvironment(env);
-    const migration = await execute(
-      'npm',
-      ['run', 'prisma:migrate:deploy', '--workspace', 'backend'],
-      { env: safeChildEnvironment },
-    );
-
-    if (migration.code !== 0) {
-      suiteExitCode = migration.code;
+    startExitCode = start.code;
+    if (start.code !== 0) {
+      suiteExitCode = start.code;
     } else {
-      const suite = await execute(suiteCommand.command, suiteCommand.args, {
-        env: safeChildEnvironment,
-      });
-      suiteExitCode = suite.code;
+      const safeChildEnvironment = childEnvironment(env);
+      const migration = await execute(
+        'npm',
+        ['run', 'prisma:migrate:deploy', '--workspace', 'backend'],
+        { env: safeChildEnvironment },
+      );
+
+      if (migration.code !== 0) {
+        suiteExitCode = migration.code;
+      } else {
+        const suite = await execute(suiteCommand.command, suiteCommand.args, {
+          env: safeChildEnvironment,
+        });
+        suiteExitCode = suite.code;
+      }
     }
   } finally {
-    if (started) {
+    if (startAttempted) {
+      const preserveStartFailure =
+        startThrew || (startExitCode !== undefined && startExitCode !== 0);
       let cleanupAuthorized = false;
 
       try {
@@ -111,7 +122,7 @@ export async function runTestDatabaseSuite({
 
         if (inspection.code !== 0) {
           logger.error('Test database label inspection failed');
-          if (suiteExitCode === 0) {
+          if (!preserveStartFailure && suiteExitCode === 0) {
             suiteExitCode = 1;
           }
         } else {
@@ -120,13 +131,15 @@ export async function runTestDatabaseSuite({
           cleanupAuthorized = true;
         }
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('Rejected')) {
+        if (preserveStartFailure) {
+          logger.error('Test database label validation failed');
+        } else if (error instanceof Error && error.message.startsWith('Rejected')) {
           throw error;
-        }
-
-        logger.error('Test database label validation failed');
-        if (suiteExitCode === 0) {
-          suiteExitCode = 1;
+        } else {
+          logger.error('Test database label validation failed');
+          if (suiteExitCode === 0) {
+            suiteExitCode = 1;
+          }
         }
       }
 

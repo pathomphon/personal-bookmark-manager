@@ -136,6 +136,115 @@ describe('test database safety', () => {
 });
 
 describe('runTestDatabaseSuite', () => {
+  it('cleans a partially started test target and preserves a nonzero start code', async () => {
+    const fake = createFakeExecutor([
+      { code: 23 },
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      { code: 0 },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+      }),
+    ).resolves.toBe(23);
+
+    expect(fake.calls.map(({ command, args }) => [command, ...args])).toEqual([
+      [
+        'docker',
+        'compose',
+        '--project-name',
+        'personal-bookmark-manager-e2e',
+        'up',
+        '--detach',
+        '--wait',
+        'postgres-test',
+      ],
+      [
+        'docker',
+        'inspect',
+        '--format',
+        '{{json .Config.Labels}}',
+        'personal-bookmark-manager-e2e-postgres-test-1',
+      ],
+      [
+        'docker',
+        'compose',
+        '--project-name',
+        'personal-bookmark-manager-e2e',
+        'down',
+        '--volumes',
+        '--remove-orphans',
+      ],
+    ]);
+  });
+
+  it('preserves a nonzero start code and skips cleanup when labels are rejected', async () => {
+    const fake = createFakeExecutor([
+      { code: 23 },
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          ...approvedLabels,
+          'com.docker.compose.service': 'postgres',
+        }),
+      },
+    ]);
+    const logs: string[] = [];
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+        logger: { error: (message: string) => logs.push(message) },
+      }),
+    ).resolves.toBe(23);
+
+    expect(fake.calls).toHaveLength(2);
+    expect(logs).toEqual(['Test database label validation failed']);
+  });
+
+  it('preserves a nonzero start code and skips cleanup when inspection fails', async () => {
+    const fake = createFakeExecutor([{ code: 23 }, { code: 1 }]);
+    const logs: string[] = [];
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+        logger: { error: (message: string) => logs.push(message) },
+      }),
+    ).resolves.toBe(23);
+
+    expect(fake.calls).toHaveLength(2);
+    expect(logs).toEqual(['Test database label inspection failed']);
+  });
+
+  it('rethrows a start exception after authorized cleanup despite a cleanup failure', async () => {
+    const fake = createFakeExecutor([
+      new Error('start failure'),
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      new Error('cleanup failure'),
+    ]);
+    const logs: string[] = [];
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+        logger: { error: (message: string) => logs.push(message) },
+      }),
+    ).rejects.toThrow('start failure');
+
+    expect(fake.calls).toHaveLength(3);
+    expect(logs).toEqual(['Test database cleanup failed']);
+  });
+
   it('runs the safe start, migration, selected suite, label check, and cleanup lifecycle in order', async () => {
     const fake = createFakeExecutor([
       { code: 0 },
