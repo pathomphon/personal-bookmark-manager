@@ -1,0 +1,297 @@
+import { describe, expect, it } from 'vitest';
+import {
+  validateDockerLabels,
+  validateTestDatabaseTarget,
+} from '../../../scripts/test-database-safety.mjs';
+import { runTestDatabaseSuite } from '../../../scripts/test-database-runner.mjs';
+
+const approvedEnvironment = {
+  NODE_ENV: 'test',
+  ALLOW_TEST_DATABASE_RESET: 'true',
+  E2E_DATABASE_URL:
+    'postgresql://bookmark_test:bookmark_test@127.0.0.1:55432/bookmark_manager_e2e',
+};
+
+const approvedLabels = {
+  'com.docker.compose.project': 'personal-bookmark-manager-e2e',
+  'com.docker.compose.service': 'postgres-test',
+};
+
+const e2eSuite = {
+  command: 'npm',
+  args: ['run', 'test:e2e:raw', '--workspace', 'backend'],
+};
+
+interface Invocation {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env?: Record<string, string | undefined>;
+}
+
+interface CommandResult {
+  readonly code: number;
+  readonly stdout?: string;
+}
+
+type FakeStep = CommandResult | Error;
+
+function createFakeExecutor(steps: readonly FakeStep[]) {
+  const calls: Invocation[] = [];
+
+  return {
+    calls,
+    execute: async (
+      command: string,
+      args: readonly string[],
+      options: { readonly env?: Record<string, string | undefined> },
+    ): Promise<CommandResult> => {
+      calls.push({ command, args, env: options.env });
+      const step = steps[calls.length - 1];
+
+      if (step instanceof Error) {
+        throw step;
+      }
+
+      if (step === undefined) {
+        throw new Error('Unexpected command');
+      }
+
+      return step;
+    },
+  };
+}
+
+describe('test database safety', () => {
+  it('accepts only the approved disposable test database target', () => {
+    expect(validateTestDatabaseTarget(approvedEnvironment).href).toBe(
+      approvedEnvironment.E2E_DATABASE_URL,
+    );
+  });
+
+  it.each([
+    ['NODE_ENV', 'development', 'NODE_ENV'],
+    ['ALLOW_TEST_DATABASE_RESET', 'false', 'ALLOW_TEST_DATABASE_RESET'],
+    [
+      'E2E_DATABASE_URL',
+      'mysql://bookmark_test@127.0.0.1:55432/bookmark_manager_e2e',
+      'protocol',
+    ],
+    [
+      'E2E_DATABASE_URL',
+      'postgresql://bookmark_test@localhost:55432/bookmark_manager_e2e',
+      'hostname',
+    ],
+    [
+      'E2E_DATABASE_URL',
+      'postgresql://bookmark_test@127.0.0.1:5432/bookmark_manager_e2e',
+      'port',
+    ],
+    [
+      'E2E_DATABASE_URL',
+      'postgresql://bookmark_test@127.0.0.1:55432/bookmark_manager',
+      'database',
+    ],
+  ])('rejects a non-approved %s value', (key, value, rejectedField) => {
+    const environment = { ...approvedEnvironment, [key]: value };
+
+    expect(() => validateTestDatabaseTarget(environment)).toThrow(
+      rejectedField,
+    );
+  });
+
+  it('does not include the database URL in a safety error', () => {
+    const environment = {
+      ...approvedEnvironment,
+      E2E_DATABASE_URL:
+        'postgresql://secret-password@localhost:55432/bookmark_manager_e2e',
+    };
+
+    try {
+      validateTestDatabaseTarget(environment);
+      throw new Error('Expected target validation to throw');
+    } catch (error: unknown) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).not.toContain(
+        environment.E2E_DATABASE_URL,
+      );
+    }
+  });
+
+  it('accepts only labels from the approved Compose project and service', () => {
+    expect(() => validateDockerLabels(approvedLabels)).not.toThrow();
+  });
+
+  it.each([
+    [
+      'com.docker.compose.project',
+      'personal-bookmark-manager',
+      'com.docker.compose.project',
+    ],
+    ['com.docker.compose.service', 'postgres', 'com.docker.compose.service'],
+  ])('rejects a non-approved Docker %s label', (key, value, rejectedField) => {
+    expect(() =>
+      validateDockerLabels({ ...approvedLabels, [key]: value }),
+    ).toThrow(rejectedField);
+  });
+});
+
+describe('runTestDatabaseSuite', () => {
+  it('runs the safe start, migration, selected suite, label check, and cleanup lifecycle in order', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      { code: 0 },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: { ...approvedEnvironment, DATABASE_URL: 'postgresql://unsafe' },
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+      }),
+    ).resolves.toBe(0);
+
+    expect(fake.calls.map(({ command, args }) => [command, ...args])).toEqual([
+      [
+        'docker',
+        'compose',
+        '--project-name',
+        'personal-bookmark-manager-e2e',
+        'up',
+        '--detach',
+        '--wait',
+        'postgres-test',
+      ],
+      ['npm', 'run', 'prisma:migrate:deploy', '--workspace', 'backend'],
+      ['npm', 'run', 'test:e2e:raw', '--workspace', 'backend'],
+      [
+        'docker',
+        'inspect',
+        '--format',
+        '{{json .Config.Labels}}',
+        'personal-bookmark-manager-e2e-postgres-test-1',
+      ],
+      [
+        'docker',
+        'compose',
+        '--project-name',
+        'personal-bookmark-manager-e2e',
+        'down',
+        '--volumes',
+        '--remove-orphans',
+      ],
+    ]);
+    expect(fake.calls[1]?.env?.DATABASE_URL).toBe(
+      approvedEnvironment.E2E_DATABASE_URL,
+    );
+    expect(fake.calls[2]?.env?.DATABASE_URL).toBe(
+      approvedEnvironment.E2E_DATABASE_URL,
+    );
+  });
+
+  it('returns a failing suite code even when cleanup fails in finally', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 17 },
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      new Error('cleanup failure'),
+    ]);
+    const logs: string[] = [];
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+        logger: { error: (message: string) => logs.push(message) },
+      }),
+    ).resolves.toBe(17);
+
+    expect(fake.calls.at(-1)?.args).toEqual([
+      'compose',
+      '--project-name',
+      'personal-bookmark-manager-e2e',
+      'down',
+      '--volumes',
+      '--remove-orphans',
+    ]);
+    expect(logs).toEqual(['Test database cleanup failed']);
+  });
+
+  it('preserves a migration failure code and skips the selected suite', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 12 },
+      { code: 0, stdout: JSON.stringify(approvedLabels) },
+      { code: 0 },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+      }),
+    ).resolves.toBe(12);
+
+    expect(
+      fake.calls.map(({ command, args }) => [command, ...args]),
+    ).not.toContainEqual([
+      'npm',
+      'run',
+      'test:e2e:raw',
+      '--workspace',
+      'backend',
+    ]);
+  });
+
+  it('fails closed without cleanup when the inspected Docker labels are rejected', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+      {
+        code: 0,
+        stdout: JSON.stringify({
+          ...approvedLabels,
+          'com.docker.compose.service': 'postgres',
+        }),
+      },
+    ]);
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+      }),
+    ).rejects.toThrow('com.docker.compose.service');
+
+    expect(fake.calls).toHaveLength(4);
+  });
+
+  it('fails closed without cleanup when label inspection throws', async () => {
+    const fake = createFakeExecutor([
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+      new Error('Docker inspection failed'),
+    ]);
+    const logs: string[] = [];
+
+    await expect(
+      runTestDatabaseSuite({
+        env: approvedEnvironment,
+        suiteCommand: e2eSuite,
+        execute: fake.execute,
+        logger: { error: (message: string) => logs.push(message) },
+      }),
+    ).resolves.toBe(1);
+
+    expect(fake.calls).toHaveLength(4);
+    expect(logs).toEqual(['Test database label validation failed']);
+  });
+});

@@ -14,6 +14,8 @@
     "format:check": "npm run format:check --workspace backend",
     "lint": "npm run lint --workspace backend",
     "test": "npm test --workspace backend",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:integration": "node scripts/run-integration.mjs",
     "typecheck": "npm run typecheck --workspace backend"
   }
 }
