@@ -59,3 +59,15 @@ Focused RED/GREEN commands covered destructive-target query/fragment rejection, 
 A subsequent read-only review used the installed `jose@6.2.4` local JWK resolver and genuinely observed malformed RSA material fail as `DataError: Invalid keyData`. The added RED recorded two failures (`DataError` and malformed-key `ERR_JOSE_NOT_SUPPORTED`); the narrow recovery rerun passed 11 unit files / 143 tests and retained unchanged handling for an `OperationError` sentinel.
 
 The post-review pre-commit `npm run verify` exited zero with format, lint, typecheck, build, 11 unit files / 143 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests. The guarded runner again removed only its exact-label test resources.
+
+## Exact hardened verification transcript excerpt
+
+At tested commit `bd95bbb3b07c39e6fd928a2b4fe3f4fb9f8c2351`, the literal commands were:
+
+```text
+npm ci
+npm run verify
+npm run test:e2e
+```
+
+The commands exited zero at `2026-07-27T10:40:11Z`. Output reported 412 installed packages; 11 unit files / 143 tests; 1 integration file / 2 tests; and 1 E2E file / 30 tests in verify, followed by another 30-test E2E pass. Pre/post HEAD values were identical, tracked status was empty, and the final read-only Docker queries returned no exact-label container, volume, or network. npm’s 4 audit findings and two Prisma install-script allowlist notices were recorded without mutation. GitHub Actions, tenant discovery, and real access-token inspection were not run; Owner CRUD privacy remains not implemented.

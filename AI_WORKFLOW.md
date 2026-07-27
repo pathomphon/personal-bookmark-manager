@@ -57,3 +57,9 @@ The following sanitized records are copied from the ignored task reports under `
 - Full pre-commit checks passed: 11 unit files / 140 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests. Both guarded database runs removed their exact-label test container, volume, and network.
 - Read-only review then exercised installed `jose@6.2.4` with malformed RSA key material and observed `DataError: Invalid keyData`; the focused RED had 2 failures for that shape and `ERR_JOSE_NOT_SUPPORTED`. After the narrow malformed-JWKS mapping, `npm test --workspace backend -- remote-jwks.spec.ts` passed 11 unit files / 143 tests while an `OperationError` sentinel still rethrew unchanged.
 - The post-review pre-commit `npm run verify` exited 0: format, lint, typecheck, build, 11 unit files / 143 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests. Both guarded runs again removed their exact-label container, volume, and network.
+
+## Exact hardened tested-commit evidence
+
+At clean commit `bd95bbb3b07c39e6fd928a2b4fe3f4fb9f8c2351`, the genuine literal sequence `npm ci`, `npm run verify`, and `npm run test:e2e` completed at `2026-07-27T10:40:11Z`. `npm ci` installed 412 packages and generated Prisma; root verify passed format, lint, typecheck, build, 11 unit files / 143 tests, 1 integration file / 2 tests, and 1 E2E file / 30 tests; the separate exact E2E rerun passed 30 tests. Immediate SHA comparison was unchanged, tracked status was clean, and read-only label queries returned no E2E container, volume, or network.
+
+npm also reported 4 audit findings (1 moderate, 3 high) and pending install-script allowlist notices for two Prisma packages. Those are recorded rather than altered because dependency maintenance was outside this fix wave. GitHub Actions, real-tenant discovery, and real access-token inspection were not run. Owner CRUD privacy remains not implemented.

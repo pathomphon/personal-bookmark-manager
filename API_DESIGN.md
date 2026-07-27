@@ -123,3 +123,36 @@ Result:
 - Owner CRUD privacy: not implemented in this phase.
 
 The guarded runner intentionally does not relay the nested Vitest summary, so the command output proves exit status while the 29-case count is the inspected E2E suite definition. Tenant discovery and real access-token inspection remain not run: the required runtime variables were absent and no token was supplied or substituted.
+
+### Hardened backend verification record
+
+Verified at commit: `bd95bbb3b07c39e6fd928a2b4fe3f4fb9f8c2351`
+
+Tested at UTC: `2026-07-27T10:40:11Z`
+
+API contract revision: foundation safety-boundary hardening at the tested commit.
+
+Commands:
+
+```text
+npm ci
+npm run verify
+npm run test:e2e
+```
+
+Result:
+
+- Clean install: passed (exit 0; 412 packages installed; Prisma client generated). npm reported 4 audit findings (1 moderate, 3 high) and two pending install-script allowlist notices; no dependency mutation or audit fix was authorized in this wave.
+- Format, lint, typecheck, and build: passed within the exact root `npm run verify` sequence.
+- Unit: passed (11 files / 143 tests).
+- Integration: passed (1 file / 2 tests) through the guarded disposable PostgreSQL lifecycle.
+- Authentication E2E: passed (the 30-case real AppModule suite includes malformed JWT, signature, claims, unsupported algorithm, unknown key, and sanitized unexpected-500 cases).
+- JWKS dependency cases: passed (timeout, refusal, HTTP failure, malformed JSON/JWKS/key material, cache refresh, narrow error taxonomy, one structured correlated event, and redaction coverage).
+- Health dependency isolation: passed (ready PostgreSQL and unreachable PostgreSQL cases are included in the 30-case E2E suite).
+- Destructive-target safety: passed in the 143-test unit suite (query/fragment rejection before execution, canonical child URL, exact-label cleanup, bounded label output, original exit codes, and inherited command summaries).
+- Owner CRUD privacy: not implemented in this phase.
+- Discovery inspection: not run — required real-tenant OIDC runtime configuration was not supplied.
+- Real access-token inspection: not run — `OIDC_SMOKE_ACCESS_TOKEN` was not supplied; no ID token was substituted.
+- GitHub Actions: not run; this record claims local commands only.
+
+The SHA immediately before and after verification was identical, tracked status remained clean, and read-only Docker label queries found no matching E2E container, volume, or network after the final guarded run.
